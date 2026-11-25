@@ -3,6 +3,7 @@ import { Award, CheckCircle2, Scale, Sparkles } from 'lucide-react';
 import type { AppLanguage, HealthProfileOption, HistoryItem, ScanResult } from '../types';
 import { SAMPLE_LABELS } from '../data/samples';
 import { detectProfileAllergenConflicts } from '../utils/nutrition';
+import { parseSafeJson } from '../api-diagnostic';
 import { ScannerBox } from './ScannerBox';
 import { ProfileBar } from './ProfileBar';
 
@@ -60,18 +61,35 @@ export const CompareView: React.FC<CompareViewProps> = ({
     try {
       const res = await fetch('/api/scan-label', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({ image: imgData, profiles, language }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const rawText = await res.text();
+      const trimmed = rawText.trim();
+      const data = parseSafeJson(trimmed);
+      const isValidScanShape =
+        data !== null &&
+        Array.isArray(data.ingredients) &&
+        typeof data.nutrition_per_100g === 'object' &&
+        data.nutrition_per_100g !== null;
+
+      if (!res.ok || !isValidScanShape) {
         setScanError({
-          code: data.error || 'ANALYSIS_FAILED',
-          message: data.message || 'Unable to scan this label.',
+          code: typeof data?.error === 'string' ? data.error : 'ANALYSIS_FAILED',
+          message:
+            typeof data?.message === 'string'
+              ? data.message
+              : trimmed.startsWith('<')
+              ? `Server returned an unexpected HTML page (HTTP ${res.status}). Please refresh and retry.`
+              : `Unable to scan this label (HTTP ${res.status}).`,
         });
         return;
       }
-      const scanned = data as ScanResult;
+      const scanned = data as unknown as ScanResult;
       onSaveScan(scanned, imgData);
       if (scanningSlot === 'left') setLeftProduct(scanned);
       else setRightProduct(scanned);

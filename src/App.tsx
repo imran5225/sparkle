@@ -37,6 +37,7 @@ import {
   syncUserPreferences,
 } from './firebase';
 import { getEstimatedServingNutrition } from './utils/nutrition';
+import { parseSafeJson, runScanEndpointDiagnostic } from './api-diagnostic';
 import { LoginPage } from './components/LoginPage';
 import { ScannerBox } from './components/ScannerBox';
 import { ScanResultView } from './components/ScanResultView';
@@ -240,26 +241,54 @@ export function App() {
   };
 
   const runScanAnalysis = async (imageToScan: string) => {
+    if (isScanning) return;
     setIsScanning(true);
     setScanError(null);
     try {
       const res = await fetch('/api/scan-label', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({ image: imageToScan, profiles, language }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setScanError({
-          code: data.error || 'ANALYSIS_FAILED',
-          message: data.message || 'Unable to analyze this image right now.',
+      const rawText = await res.text();
+      const trimmed = rawText.trim();
+      const data = parseSafeJson(trimmed);
+      const isValidScanShape =
+        data !== null &&
+        Array.isArray(data.ingredients) &&
+        typeof data.nutrition_per_100g === 'object' &&
+        data.nutrition_per_100g !== null;
+
+      if (!res.ok || !isValidScanShape) {
+        void runScanEndpointDiagnostic({
+          originalStatus: res.status,
+          originalResponse: trimmed.slice(0, 400),
         });
+        if (trimmed.startsWith('<')) {
+          setScanError({
+            code: 'HTML_RESPONSE',
+            message: `Server returned an unexpected HTML page (HTTP ${res.status}). Please refresh the app and try again.`,
+          });
+        } else {
+          setScanError({
+            code: typeof data?.error === 'string' ? data.error : 'ANALYSIS_FAILED',
+            message:
+              typeof data?.message === 'string'
+                ? data.message
+                : `Unable to analyze this image right now (HTTP ${res.status}).`,
+          });
+        }
         return;
       }
-      const parsed = data as ScanResult;
+      const parsed = data as unknown as ScanResult;
       setScanResult(parsed);
       saveToHistory(parsed, imageToScan);
-    } catch {
+    } catch (err) {
+      void runScanEndpointDiagnostic({ originalError: err });
       setScanError({
         code: 'NETWORK_ERROR',
         message: 'Could not reach the SmartPack analyzer. Try one of the sample labels below.',

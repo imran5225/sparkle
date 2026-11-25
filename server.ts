@@ -226,6 +226,100 @@ function isValidScanPayload(obj: unknown): obj is Record<string, unknown> {
   );
 }
 
+function toFiniteOrNull(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+function normalizeScanResult(raw: Record<string, unknown>): Record<string, unknown> {
+  const n = (raw.nutrition_per_100g && typeof raw.nutrition_per_100g === 'object'
+    ? raw.nutrition_per_100g
+    : {}) as Record<string, unknown>;
+
+  const nutrition = {
+    energy_kcal: toFiniteOrNull(n.energy_kcal),
+    protein_g: toFiniteOrNull(n.protein_g),
+    carbs_g: toFiniteOrNull(n.carbs_g),
+    total_sugar_g: toFiniteOrNull(n.total_sugar_g),
+    added_sugar_g: toFiniteOrNull(n.added_sugar_g),
+    fat_g: toFiniteOrNull(n.fat_g),
+    saturated_fat_g: toFiniteOrNull(n.saturated_fat_g),
+    trans_fat_g: toFiniteOrNull(n.trans_fat_g),
+    fiber_g: toFiniteOrNull(n.fiber_g),
+    sodium_mg: toFiniteOrNull(n.sodium_mg),
+  };
+
+  const ingredients = Array.isArray(raw.ingredients)
+    ? raw.ingredients.map((item) => String(item).trim()).filter(Boolean)
+    : [];
+
+  const allergens = Array.isArray(raw.allergens)
+    ? raw.allergens.map((item) => String(item).trim()).filter(Boolean)
+    : [];
+
+  const additives = Array.isArray(raw.additives)
+    ? raw.additives
+        .filter((a) => a && typeof a === 'object')
+        .map((a) => {
+          const obj = a as Record<string, unknown>;
+          return {
+            code: typeof obj.code === 'string' ? obj.code.trim() : '',
+            name: typeof obj.name === 'string' ? obj.name.trim() : '',
+            note: typeof obj.note === 'string' ? obj.note.trim() : '',
+          };
+        })
+        .filter((a) => a.code || a.name)
+    : [];
+
+  const red_flags = Array.isArray(raw.red_flags)
+    ? raw.red_flags
+        .filter((r) => r && typeof r === 'object')
+        .map((r) => {
+          const obj = r as Record<string, unknown>;
+          const sev = Number(obj.severity);
+          return {
+            ingredient: typeof obj.ingredient === 'string' ? obj.ingredient.trim() : 'Ingredient',
+            reason: typeof obj.reason === 'string' ? obj.reason.trim() : '',
+            severity: sev === 1 || sev === 2 || sev === 3 ? sev : 2,
+          };
+        })
+    : [];
+
+  const healthier_alternatives = Array.isArray(raw.healthier_alternatives)
+    ? raw.healthier_alternatives.map((item) => String(item).trim()).filter(Boolean)
+    : [];
+
+  const rawScore = Number(raw.health_score);
+  const health_score = Number.isFinite(rawScore)
+    ? Math.max(0, Math.min(100, Math.round(rawScore)))
+    : 50;
+
+  return {
+    product_name: typeof raw.product_name === 'string' && raw.product_name.trim() ? raw.product_name.trim() : null,
+    serving_size_g: toFiniteOrNull(raw.serving_size_g),
+    servings_per_pack: toFiniteOrNull(raw.servings_per_pack),
+    ingredients,
+    nutrition_per_100g: nutrition,
+    allergens,
+    veg_nonveg_mark:
+      raw.veg_nonveg_mark === 'veg' || raw.veg_nonveg_mark === 'non-veg'
+        ? raw.veg_nonveg_mark
+        : 'unknown',
+    expiry_or_best_before:
+      typeof raw.expiry_or_best_before === 'string' && raw.expiry_or_best_before.trim()
+        ? raw.expiry_or_best_before.trim()
+        : null,
+    additives,
+    red_flags,
+    health_score,
+    verdict: raw.verdict === 'Safe' || raw.verdict === 'Avoid' ? raw.verdict : 'Caution',
+    verdict_reason: typeof raw.verdict_reason === 'string' ? raw.verdict_reason.trim() : '',
+    score_explanation: typeof raw.score_explanation === 'string' ? raw.score_explanation.trim() : '',
+    healthier_alternatives,
+  };
+}
+
 function isValidLiePayload(obj: unknown): obj is Record<string, unknown> {
   if (!obj || typeof obj !== 'object') return false;
   const o = obj as Record<string, unknown>;
@@ -504,10 +598,12 @@ app.post('/api/scan-label', async (req: Request, res: Response) => {
   }
 
   const prompt = [
-    'Analyze this packaged food back-of-pack label photo.',
-    'Extract product_name, serving_size_g, servings_per_pack, ingredients in printed order, nutrition_per_100g (convert from per-serving to per-100g ONLY if per-100g is absent and serving_size_g is explicitly printed; otherwise set missing fields to null), declared and implied allergens, veg_nonveg_mark (green dot = veg, brown/red dot = non-veg, else unknown), expiry_or_best_before, additives (E-numbers/INS codes with plain-language meaning), and red_flags (excess sugar, refined flour/maida, palm oil, artificial colours, sweeteners, preservatives, high sodium; severity 1=mild, 2=moderate, 3=high).',
-    'Compute health_score (0 to 100) and verdict ("Safe", "Caution", or "Avoid") tailored to the user profile.',
-    'Provide 1 or 2 generic healthier_alternatives (product types, never brand names).',
+    'Analyze this packaged food back-of-pack label photo carefully.',
+    '1. INGREDIENTS: Read the entire Ingredients section from start to finish in exact printed order. Keep parenthetical details intact (for example "Edible Vegetable Oil (Palm Oil)" or "Emulsifier (INS 322 Soy Lecithin)") so hidden oils, sugars, and additives are preserved. Never omit or merge ingredients.',
+    '2. NUTRITION: Extract nutrition_per_100g (convert from per-serving to per-100g ONLY if per-100g is absent and serving_size_g is explicitly printed; otherwise set missing fields to null), plus serving_size_g and servings_per_pack.',
+    '3. ADDITIVES & ALLERGENS: Extract every E-number / INS code (such as E102, INS 322, INS 500(ii), INS 211) with its common name and plain-language meaning in additives[]. List BOTH declared allergens ("Contains...", "May contain...") AND implied allergens from ingredients (e.g. wheat/maida, milk/whey, soy lecithin, nuts) in allergens[].',
+    '4. IDENTIFIERS & RED FLAGS: Extract product_name (if visible), veg_nonveg_mark (green dot = veg, brown/red dot = non-veg, else unknown), expiry_or_best_before, and red_flags (excess sugar/hidden sugars, refined flour/maida, palm oil, artificial colours, sweeteners, preservatives, high sodium; severity 1=mild, 2=moderate, 3=high).',
+    '5. SCORING: Compute health_score (0 to 100) and verdict ("Safe", "Caution", or "Avoid") tailored to the user profile, plus 1 or 2 generic healthier_alternatives (product types, never brand names).',
   ].join(' ');
 
   try {
@@ -524,6 +620,7 @@ app.post('/api/scan-label', async (req: Request, res: Response) => {
       ),
       responseSchema: scanSchema,
       validator: isValidScanPayload,
+      timeoutMs: 11000,
     });
 
     if (parsedJson.image_readable === false) {
@@ -536,7 +633,21 @@ app.post('/api/scan-label', async (req: Request, res: Response) => {
       });
     }
 
-    const { image_readable: _ir, unreadable_reason: _ur, ...cleanResult } = parsedJson;
+    const { image_readable: _ir, unreadable_reason: _ur, ...rawResult } = parsedJson;
+    const cleanResult = normalizeScanResult(rawResult);
+    const nutritionVals = Object.values(
+      cleanResult.nutrition_per_100g as Record<string, number | null>
+    );
+    const hasAnyNutrition = nutritionVals.some((v) => v !== null);
+    const hasIngredients = Array.isArray(cleanResult.ingredients) && cleanResult.ingredients.length > 0;
+    if (!hasIngredients && !hasAnyNutrition) {
+      return res.status(422).json({
+        error: 'UNREADABLE_IMAGE',
+        message:
+          'Could not read the ingredients list or nutrition table from this photo. Please take a closer, sharper photo of the back of the pack.',
+      });
+    }
+
     return res.json(cleanResult);
   } catch (err) {
     const mapped = mapGeminiError(err);
@@ -588,6 +699,7 @@ app.post('/api/lie-detector', async (req: Request, res: Response) => {
       ),
       responseSchema: lieDetectorSchema,
       validator: isValidLiePayload,
+      timeoutMs: 14000,
     });
 
     if (parsedJson.image_readable === false) {

@@ -77,10 +77,22 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
     setLocalError(null);
     if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+            },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false,
+          });
+        }
         streamRef.current = stream;
         setLiveCameraOpen(true);
         window.setTimeout(() => {
@@ -106,14 +118,27 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
 
   const captureFromVideo = async () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+      setLocalError('Camera is still warming up. Wait a second and tap Capture Label again.');
+      return;
+    }
+    const maxDim = 1800;
+    let width = video.videoWidth;
+    let height = video.videoHeight;
+    if (width > maxDim || height > maxDim) {
+      const ratio = Math.min(maxDim / width, maxDim / height);
+      width = Math.round(width * ratio);
+      height = Math.round(height * ratio);
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 1280;
-    canvas.height = video.videoHeight || 720;
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(video, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
       onImageChange(dataUrl);
     }
     closeLiveCamera();
@@ -129,7 +154,10 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
         {image && !isScanning && (
           <button
             type="button"
-            onClick={() => onImageChange(null)}
+            onClick={() => {
+              setLocalError(null);
+              onImageChange(null);
+            }}
             className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
             aria-label={`Retake or clear ${title}`}
           >
@@ -258,8 +286,14 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
             <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-2 flex-1">
               <p className="text-sm font-bold">
-                {error?.code === 'UNREADABLE_IMAGE'
+                {localError
+                  ? 'Could not read that image file'
+                  : error?.code === 'UNREADABLE_IMAGE'
                   ? 'Could not read that label clearly'
+                  : error?.code === 'MODEL_BUSY'
+                  ? 'AI service temporarily busy'
+                  : error?.code === 'QUOTA_EXCEEDED'
+                  ? 'API quota temporarily reached'
                   : 'Unable to analyze right now'}
               </p>
               <p className="text-sm text-rose-800">
@@ -274,7 +308,10 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
                 {onRetry && (
                   <button
                     type="button"
-                    onClick={onRetry}
+                    onClick={() => {
+                      setLocalError(null);
+                      onRetry();
+                    }}
                     className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold flex items-center gap-1.5"
                   >
                     <RotateCcw className="w-4 h-4" aria-hidden="true" />
