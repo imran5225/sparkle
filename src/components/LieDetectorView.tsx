@@ -19,6 +19,7 @@ import { speakText, stopSpeech } from '../utils/nutrition';
 import { ScannerBox } from './ScannerBox';
 import { ScoreGauge } from './ScoreGauge';
 import { ProfileBar } from './ProfileBar';
+import { parseSafeJson } from '../api-diagnostic';
 
 interface LieDetectorViewProps {
   profiles: HealthProfileOption[];
@@ -80,20 +81,24 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ frontImage, backImage, profiles, language }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const rawText = await res.text();
+      const data = parseSafeJson(rawText);
+      if (!res.ok || !data) {
         setError({
-          code: data.error || 'ANALYSIS_FAILED',
-          message: data.message || 'Could not verify the front and back labels.',
+          code: typeof data?.error === 'string' ? data.error : 'ANALYSIS_FAILED',
+          message:
+            typeof data?.message === 'string'
+              ? data.message
+              : `Could not verify the front and back labels (HTTP ${res.status}).`,
         });
         return;
       }
-      setResult(data as LieDetectorResult);
+      setResult(data as unknown as LieDetectorResult);
       setRevealedCount(0);
     } catch {
       setError({
         code: 'NETWORK_ERROR',
-        message: 'Network error reaching SmartPack analyzer. Try the sample Lie Detector below.',
+        message: 'Could not reach the SmartPack analyzer. Try the sample Lie Detector below.',
       });
     } finally {
       setIsAnalyzing(false);

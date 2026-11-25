@@ -3,17 +3,28 @@ import type { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
 const HOST = '0.0.0.0';
-const MODEL_NAME = 'gemini-4-hydrogen';
+const PRIMARY_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+
+function resolveGeminiApiKey(): string | undefined {
+  const key = (
+    process.env.GEMINI_API_KEY ||
+    process.env.SPARKLE ||
+    process.env.sparkle ||
+    ''
+  ).trim();
+  return key || undefined;
+}
 
 function getAiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -232,37 +243,252 @@ function isValidLiePayload(obj: unknown): obj is Record<string, unknown> {
   );
 }
 
-function mapGeminiError(err: unknown): { status: number; code: string; message: string } {
+function parseModelJson(rawText: string): unknown {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw new SyntaxError('Invalid JSON returned by model');
+  }
+}
+
+function isTransientGeminiError(err: unknown): boolean {
+  if (err instanceof SyntaxError) return true;
+  const errObj = (err && typeof err === 'object' ? err : {}) as { status?: number };
+  if (errObj.status === 429 || errObj.status === 500 || errObj.status === 502 || errObj.status === 503 || errObj.status === 504) {
+    return true;
+  }
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('429') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('schema') ||
+    msg.includes('empty response') ||
+    msg.includes('fetch failed') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function generateJsonWithResilience<T>(
+  ai: GoogleGenAI,
+  params: {
+    contents: unknown;
+    systemInstruction: string;
+    responseSchema: Record<string, unknown>;
+    validator: (obj: unknown) => boolean;
+    timeoutMs?: number;
+  }
+): Promise<T> {
+  const timeoutMs = params.timeoutMs ?? 12000;
+  const models = [PRIMARY_MODEL, FALLBACK_MODEL];
+
+  let lastError: unknown = null;
+  for (let mIdx = 0; mIdx < models.length; mIdx += 1) {
+    const model = models[mIdx];
+    const maxAttemptsForModel = model === PRIMARY_MODEL ? 1 : 2;
+
+    for (let attempt = 1; attempt <= maxAttemptsForModel; attempt += 1) {
+      if (attempt > 1) {
+        await sleep(400);
+      }
+      try {
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents: params.contents as Parameters<typeof ai.models.generateContent>[0]['contents'],
+            config: {
+              systemInstruction: params.systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: params.responseSchema,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          }),
+          timeoutMs,
+          model
+        );
+
+        const rawText = (response.text ?? '').trim();
+        if (!rawText) {
+          throw new Error('Model returned an empty response.');
+        }
+        const parsedJson = parseModelJson(rawText);
+        if (!params.validator(parsedJson)) {
+          throw new Error('Model returned JSON outside expected schema.');
+        }
+        return parsedJson as T;
+      } catch (err) {
+        lastError = err;
+        const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+        const isTimeout = msg.includes('timed out');
+        if (isTimeout || isTransientGeminiError(err)) {
+          // If primary model is busy/503/slow, fail over immediately to fallback model
+          if (model === PRIMARY_MODEL) {
+            break;
+          }
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+  throw lastError;
+}
+
+let lastGeminiDiagnostic: { status?: number; message: string; at: string } | null = null;
+
+function sanitizeErrorText(text: string): string {
+  return text.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]').slice(0, 300);
+}
+
+function mapGeminiError(err: unknown): { status: number; code: string; message: string; detail?: string } {
+  console.error('[SmartPack Gemini Error]', err);
+  const errObj = (err && typeof err === 'object' ? err : {}) as {
+    status?: number;
+    code?: string | number;
+    message?: string;
+    cause?: unknown;
+  };
+  const errStatus = typeof errObj.status === 'number' ? errObj.status : undefined;
   const raw = err instanceof Error ? err.message : String(err);
-  const lower = raw.toLowerCase();
-  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
+  const causeMsg =
+    errObj.cause instanceof Error
+      ? ` (${errObj.cause.message})`
+      : errObj.cause
+      ? ` (${String(errObj.cause)})`
+      : '';
+  const combined = sanitizeErrorText(`${raw}${causeMsg}`);
+  lastGeminiDiagnostic = {
+    status: errStatus,
+    message: combined,
+    at: new Date().toISOString(),
+  };
+
+  const lower = combined.toLowerCase();
+  if (errStatus === 429 || lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
     return {
       status: 429,
       code: 'QUOTA_EXCEEDED',
       message: 'API quota temporarily reached. Please try again shortly or explore the built-in sample labels.',
+      detail: combined,
     };
   }
-  if (lower.includes('403') || lower.includes('permission_denied') || lower.includes('api_key_invalid') || lower.includes('api key')) {
+  if (
+    errStatus === 401 ||
+    errStatus === 403 ||
+    lower.includes('401') ||
+    lower.includes('403') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('permission_denied') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key')
+  ) {
     return {
-      status: 403,
+      status: 401,
       code: 'API_KEY_ERROR',
-      message: 'Gemini API key is missing or invalid in Settings > Secrets. You can still test the app using sample labels.',
+      message: 'Gemini API key is invalid or unauthorized in Settings > Secrets. Please verify your key.',
+      detail: combined,
+    };
+  }
+  if (errStatus === 404 || lower.includes('404') || lower.includes('not_found')) {
+    return {
+      status: 500,
+      code: 'MODEL_UNAVAILABLE',
+      message: 'The vision model could not be reached. Please retry or try the built-in sample labels.',
+      detail: combined,
+    };
+  }
+  if (errStatus === 400 || lower.includes('400') || lower.includes('invalid_argument')) {
+    return {
+      status: 400,
+      code: 'BAD_IMAGE_REQUEST',
+      message: 'Could not process this request format. Please try again with a clear JPEG/PNG label photo.',
+      detail: combined,
+    };
+  }
+  if (
+    errStatus === 503 ||
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand')
+  ) {
+    return {
+      status: 500,
+      code: 'MODEL_BUSY',
+      message: 'The AI service is temporarily experiencing high demand. Please retry in a few seconds.',
+      detail: combined,
+    };
+  }
+  if (err instanceof SyntaxError || lower.includes('schema') || lower.includes('json')) {
+    return {
+      status: 500,
+      code: 'MODEL_OUTPUT_INVALID',
+      message: 'The AI returned an incomplete response. Please tap retry.',
+      detail: combined,
     };
   }
   return {
     status: 500,
     code: 'ANALYSIS_FAILED',
     message: 'Could not analyze this label right now. Please retry or try a sample label.',
+    detail: combined,
   };
 }
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  next();
+});
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    hasGeminiKey: Boolean(resolveGeminiApiKey()),
+    lastGeminiDiagnostic,
+  });
+});
 
 app.post('/api/scan-label', async (req: Request, res: Response) => {
   const ai = getAiClient();
   if (!ai) {
-    return res.status(503).json({
+    return res.status(500).json({
       error: 'API_KEY_MISSING',
       message: 'Gemini API key is not configured on the server. Try the built-in sample labels while configuring Settings > Secrets.',
     });
@@ -284,62 +510,44 @@ app.post('/api/scan-label', async (req: Request, res: Response) => {
     'Provide 1 or 2 generic healthier_alternatives (product types, never brand names).',
   ].join(' ');
 
-  let lastError: unknown = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: {
-          parts: [
-            { inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data } },
-            { text: prompt },
-          ],
-        },
-        config: {
-          systemInstruction: buildSystemInstruction(
-            Array.isArray(profiles) ? profiles : [],
-            typeof language === 'string' ? language : 'English'
-          ),
-          responseMimeType: 'application/json',
-          responseSchema: scanSchema,
-        },
+  try {
+    const parsedJson = await generateJsonWithResilience<Record<string, unknown>>(ai, {
+      contents: {
+        parts: [
+          { inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data } },
+          { text: prompt },
+        ],
+      },
+      systemInstruction: buildSystemInstruction(
+        Array.isArray(profiles) ? profiles : [],
+        typeof language === 'string' ? language : 'English'
+      ),
+      responseSchema: scanSchema,
+      validator: isValidScanPayload,
+    });
+
+    if (parsedJson.image_readable === false) {
+      return res.status(422).json({
+        error: 'UNREADABLE_IMAGE',
+        message:
+          typeof parsedJson.unreadable_reason === 'string' && parsedJson.unreadable_reason
+            ? parsedJson.unreadable_reason
+            : 'The image appears blurry, dark, or does not show a packaged food label.',
       });
-
-      const rawText = (response.text ?? '').trim();
-      const parsedJson = JSON.parse(rawText);
-      if (!isValidScanPayload(parsedJson)) {
-        throw new Error('Model returned JSON outside expected schema.');
-      }
-
-      if (parsedJson.image_readable === false) {
-        return res.status(422).json({
-          error: 'UNREADABLE_IMAGE',
-          message:
-            typeof parsedJson.unreadable_reason === 'string' && parsedJson.unreadable_reason
-              ? parsedJson.unreadable_reason
-              : 'The image appears blurry, dark, or does not show a packaged food label.',
-        });
-      }
-
-      const { image_readable: _ir, unreadable_reason: _ur, ...cleanResult } = parsedJson;
-      return res.json(cleanResult);
-    } catch (err) {
-      lastError = err;
-      if (err instanceof SyntaxError || (err instanceof Error && err.message.includes('schema'))) {
-        continue;
-      }
-      break;
     }
-  }
 
-  const mapped = mapGeminiError(lastError);
-  return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+    const { image_readable: _ir, unreadable_reason: _ur, ...cleanResult } = parsedJson;
+    return res.json(cleanResult);
+  } catch (err) {
+    const mapped = mapGeminiError(err);
+    return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+  }
 });
 
 app.post('/api/lie-detector', async (req: Request, res: Response) => {
   const ai = getAiClient();
   if (!ai) {
-    return res.status(503).json({
+    return res.status(500).json({
       error: 'API_KEY_MISSING',
       message: 'Gemini API key is not configured on the server. Try the built-in sample Lie Detector demo.',
     });
@@ -365,57 +573,39 @@ app.post('/api/lie-detector', async (req: Request, res: Response) => {
     '6. Return honesty_score (0-100) and a concise summary (e.g., "3 of 4 claims are misleading.").',
   ].join(' ');
 
-  let lastError: unknown = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: {
-          parts: [
-            { inlineData: { mimeType: parsedFront.mimeType, data: parsedFront.data } },
-            { inlineData: { mimeType: parsedBack.mimeType, data: parsedBack.data } },
-            { text: prompt },
-          ],
-        },
-        config: {
-          systemInstruction: buildSystemInstruction(
-            Array.isArray(profiles) ? profiles : [],
-            typeof language === 'string' ? language : 'English'
-          ),
-          responseMimeType: 'application/json',
-          responseSchema: lieDetectorSchema,
-        },
+  try {
+    const parsedJson = await generateJsonWithResilience<Record<string, unknown>>(ai, {
+      contents: {
+        parts: [
+          { inlineData: { mimeType: parsedFront.mimeType, data: parsedFront.data } },
+          { inlineData: { mimeType: parsedBack.mimeType, data: parsedBack.data } },
+          { text: prompt },
+        ],
+      },
+      systemInstruction: buildSystemInstruction(
+        Array.isArray(profiles) ? profiles : [],
+        typeof language === 'string' ? language : 'English'
+      ),
+      responseSchema: lieDetectorSchema,
+      validator: isValidLiePayload,
+    });
+
+    if (parsedJson.image_readable === false) {
+      return res.status(422).json({
+        error: 'UNREADABLE_IMAGE',
+        message:
+          typeof parsedJson.unreadable_reason === 'string' && parsedJson.unreadable_reason
+            ? parsedJson.unreadable_reason
+            : 'One or both photos are blurry, dark, or not a packaged food label.',
       });
-
-      const rawText = (response.text ?? '').trim();
-      const parsedJson = JSON.parse(rawText);
-      if (!isValidLiePayload(parsedJson)) {
-        throw new Error('Model returned JSON outside expected schema.');
-      }
-
-      if (parsedJson.image_readable === false) {
-        return res.status(422).json({
-          error: 'UNREADABLE_IMAGE',
-          message:
-            typeof parsedJson.unreadable_reason === 'string' && parsedJson.unreadable_reason
-              ? parsedJson.unreadable_reason
-              : 'One or both photos are blurry, dark, or not a packaged food label.',
-        });
-      }
-
-      const { image_readable: _ir, unreadable_reason: _ur, ...cleanResult } = parsedJson;
-      return res.json(cleanResult);
-    } catch (err) {
-      lastError = err;
-      if (err instanceof SyntaxError || (err instanceof Error && err.message.includes('schema'))) {
-        continue;
-      }
-      break;
     }
-  }
 
-  const mapped = mapGeminiError(lastError);
-  return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+    const { image_readable: _ir, unreadable_reason: _ur, ...cleanResult } = parsedJson;
+    return res.json(cleanResult);
+  } catch (err) {
+    const mapped = mapGeminiError(err);
+    return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+  }
 });
 
 const personalAlternativesSchema = {
@@ -457,7 +647,7 @@ function isValidPersonalAlternativesPayload(obj: unknown): obj is Record<string,
 app.post('/api/personal-alternatives', async (req: Request, res: Response) => {
   const ai = getAiClient();
   if (!ai) {
-    return res.status(503).json({
+    return res.status(500).json({
       error: 'API_KEY_MISSING',
       message: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to generate personalized AI swaps.',
     });
@@ -517,36 +707,43 @@ app.post('/api/personal-alternatives', async (req: Request, res: Response) => {
     `Write coach_summary and all descriptive fields in ${safeLang}. Keep JSON keys and prep_type enum in English.`,
   ].join('\n');
 
-  let lastError: unknown = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: prompt,
-        config: {
-          systemInstruction: buildSystemInstruction(safeProfiles, safeLang),
-          responseMimeType: 'application/json',
-          responseSchema: personalAlternativesSchema,
-        },
-      });
-
-      const rawText = (response.text ?? '').trim();
-      const parsedJson = JSON.parse(rawText);
-      if (!isValidPersonalAlternativesPayload(parsedJson)) {
-        throw new Error('Model returned JSON outside expected schema.');
-      }
-      return res.json(parsedJson);
-    } catch (err) {
-      lastError = err;
-      if (err instanceof SyntaxError || (err instanceof Error && err.message.includes('schema'))) {
-        continue;
-      }
-      break;
-    }
+  try {
+    const parsedJson = await generateJsonWithResilience<Record<string, unknown>>(ai, {
+      contents: prompt,
+      systemInstruction: buildSystemInstruction(safeProfiles, safeLang),
+      responseSchema: personalAlternativesSchema,
+      validator: isValidPersonalAlternativesPayload,
+    });
+    return res.json(parsedJson);
+  } catch (err) {
+    const mapped = mapGeminiError(err);
+    return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
   }
+});
 
-  const mapped = mapGeminiError(lastError);
-  return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+app.all('/api/*', (req: Request, res: Response) => {
+  res.status(404).json({
+    error: 'NOT_FOUND',
+    message: `API endpoint ${req.method} ${req.path} was not found.`,
+  });
+});
+
+app.use((err: unknown, req: Request, res: Response, next: express.NextFunction) => {
+  if (!req.path.startsWith('/api/')) {
+    return next(err);
+  }
+  console.error('[SmartPack Express API Error]', err);
+  const status =
+    typeof (err as { status?: unknown })?.status === 'number'
+      ? (err as { status: number }).status
+      : 500;
+  const message =
+    status === 413
+      ? 'Uploaded payload is too large for the server.'
+      : err instanceof SyntaxError
+      ? 'Invalid JSON request payload.'
+      : 'Unexpected server error while processing your request.';
+  return res.status(status).json({ error: 'SERVER_ERROR', message });
 });
 
 async function startServer() {

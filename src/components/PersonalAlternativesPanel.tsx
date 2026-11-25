@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -17,6 +17,7 @@ import type {
 } from '../types';
 import { PROFILE_LABELS } from '../i18n';
 import { speakText, stopSpeech } from '../utils/nutrition';
+import { parseSafeJson, runPersonalAiDiagnostic } from '../api-diagnostic';
 
 interface PersonalAlternativesPanelProps {
   product: ScanResult;
@@ -45,30 +46,88 @@ export const PersonalAlternativesPanel: React.FC<PersonalAlternativesPanelProps>
   const [aiResponse, setAiResponse] = useState<PersonalAlternativesResponse | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
+  useEffect(() => {
+    setAiResponse(null);
+    setErrorMsg(null);
+    stopSpeech();
+    setIsSpeaking(false);
+  }, [product]);
+
+  useEffect(() => {
+    return () => stopSpeech();
+  }, []);
+
   const fetchPersonalSwaps = async (customPref?: string) => {
+    if (isLoading) return;
     const activePref = (customPref !== undefined ? customPref : preference).trim();
     setIsLoading(true);
     setErrorMsg(null);
     try {
+      const compactTracking = dailyTracking
+        ? {
+            totalSugarG: Number(dailyTracking.totalSugarG) || 0,
+            totalSodiumMg: Number(dailyTracking.totalSodiumMg) || 0,
+            scanCount: Number(dailyTracking.scanCount) || 0,
+          }
+        : null;
+
       const res = await fetch('/api/personal-alternatives', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({
           product,
           profiles,
           language,
-          dailyTracking: dailyTracking ?? null,
+          dailyTracking: compactTracking,
           preference: activePref,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.message || 'Unable to generate personalized swaps right now.');
+      const rawText = await res.text();
+      const trimmed = rawText.trim();
+      const data = parseSafeJson(trimmed);
+      const isValidShape =
+        data !== null &&
+        typeof data.coach_summary === 'string' &&
+        Array.isArray(data.alternatives);
+
+      if (!res.ok || !isValidShape) {
+        void runPersonalAiDiagnostic({
+          originalStatus: res.status,
+          originalResponse: trimmed.slice(0, 400),
+        });
+        if (trimmed.startsWith('<')) {
+          setErrorMsg(
+            `The server returned an HTML page instead of Personal AI data (HTTP ${res.status}). Please hard-refresh the app and try again.`
+          );
+        } else {
+          setErrorMsg(
+            typeof data?.message === 'string'
+              ? data.message
+              : `Unable to generate personalized swaps right now (HTTP ${res.status}).`
+          );
+        }
         return;
       }
-      setAiResponse(data as PersonalAlternativesResponse);
-    } catch {
-      setErrorMsg('Network error reaching Personal AI. Please try again.');
+
+      const normalized: PersonalAlternativesResponse = {
+        coach_summary: data.coach_summary as string,
+        alternatives: (data.alternatives as Array<Record<string, unknown>>).map((item) => ({
+          name: typeof item?.name === 'string' ? item.name : 'Healthier swap',
+          why_better: typeof item?.why_better === 'string' ? item.why_better : '',
+          what_to_check: typeof item?.what_to_check === 'string' ? item.what_to_check : '',
+          estimated_sugar_saving_g: Math.max(0, Number(item?.estimated_sugar_saving_g) || 0),
+          estimated_sodium_saving_mg: Math.max(0, Number(item?.estimated_sodium_saving_mg) || 0),
+          prep_type: item?.prep_type === 'Quick swap' ? 'Quick swap' : 'Ready-to-buy',
+        })),
+      };
+      setAiResponse(normalized);
+    } catch (err) {
+      void runPersonalAiDiagnostic({ originalError: err });
+      setErrorMsg('Could not reach the Personal AI service. Please check your connection and try again.');
     } finally {
       setIsLoading(false);
     }
