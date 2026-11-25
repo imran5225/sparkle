@@ -1,5 +1,6 @@
 {
-  "name": "sparkle",
-  "description": "Imported from GitHub repository imran5225/sparkle.",
-  "requestFramePermissions": []
+  "name": "SmartPack",
+  "description": "Understand any food label in 5 seconds. AI-powered food label scanner and claim verifier.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

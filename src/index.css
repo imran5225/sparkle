@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes scanBeam {
+  0% {
+    transform: translateY(0%);
+    opacity: 0.9;
+  }
+  50% {
+    transform: translateY(230px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0%);
+    opacity: 0.9;
+  }
+}
+
+@keyframes stampSlam {
+  0% {
+    transform: scale(2.1) rotate(-14deg);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(0.92) rotate(-5deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-6deg);
+    opacity: 1;
+  }
+}
+
+.animate-scan-beam {
+  animation: scanBeam 2.1s ease-in-out infinite;
+}
+
+.animate-stamp-slam {
+  animation: stampSlam 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* High-Contrast Accessibility Theme */
+.hc-mode {
+  background-color: #ffffff;
+  color: #000000;
+  font-size: 106%;
+}
+
+.hc-mode .hc-surface {
+  background-color: #ffffff;
+  border-color: #000000;
+  border-width: 2px;
+  color: #000000;
+}
+
+.hc-mode .hc-muted {
+  color: #18181b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-scan-beam,
+  .animate-stamp-slam {
+    animation: none;
+  }
+}

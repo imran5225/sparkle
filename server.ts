@@ -1,0 +1,444 @@
+import express from 'express';
+import type { Request, Response } from 'express';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = 3000;
+const HOST = '0.0.0.0';
+const MODEL_NAME = 'gemini-4-hydrogen';
+
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | null {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) return null;
+  return { mimeType: match[1], data: match[2] };
+}
+
+function buildSystemInstruction(profiles: string[], language: string): string {
+  const profileStr = profiles.length > 0 ? profiles.join(', ') : 'None';
+  return [
+    'You are SmartPack, a consumer food label reader that helps everyday shoppers understand packaged food labels.',
+    'STRICT RULES:',
+    '1. Only report what is actually visible on the label. If a nutrition value, serving size, expiry date, or product name is unreadable or missing, return null. Never invent or guess numbers.',
+    `2. Adjust the verdict ("Safe", "Caution", or "Avoid") and health_score (0-100) specifically for the user's selected health profile: [${profileStr}]. For example: high sugar or high glycemic carbs must be penalized heavily for Diabetic; high sodium for High BP; any nut/peanut/tree nut trace for Nut allergy; milk/whey/casein/lactose for Lactose intolerant; any animal ingredient for Vegan; meat/fish/egg/gelatin for Vegetarian; wheat/barley/rye/malt/gluten for Gluten-free.`,
+    '3. Use simple, friendly, non-medical language. Never provide medical advice or diagnoses; frame outputs strictly as consumer guidance.',
+    `4. Write ALL descriptive text fields (verdict_reason, score_explanation, red_flags[].reason, additives[].note, healthier_alternatives, claims[].evidence, summary) in ${language}. Keep JSON keys and enum values ("Safe", "Caution", "Avoid", "veg", "non-veg", "unknown", "True", "Misleading", "False") in English as required by the schema.`,
+    '5. Never name or shame specific brands in explanations; describe the label facts only. Healthier alternatives must be generic product types, never brand names.',
+    '6. If the uploaded photo is blurry, too dark, completely unreadable, or NOT a packaged food label/product, set image_readable to false and explain briefly in unreadable_reason.',
+  ].join('\n');
+}
+
+const scanSchema = {
+  type: Type.OBJECT,
+  properties: {
+    image_readable: { type: Type.BOOLEAN },
+    unreadable_reason: { type: Type.STRING, nullable: true },
+    product_name: { type: Type.STRING, nullable: true },
+    serving_size_g: { type: Type.NUMBER, nullable: true },
+    servings_per_pack: { type: Type.NUMBER, nullable: true },
+    ingredients: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    nutrition_per_100g: {
+      type: Type.OBJECT,
+      properties: {
+        energy_kcal: { type: Type.NUMBER, nullable: true },
+        protein_g: { type: Type.NUMBER, nullable: true },
+        carbs_g: { type: Type.NUMBER, nullable: true },
+        total_sugar_g: { type: Type.NUMBER, nullable: true },
+        added_sugar_g: { type: Type.NUMBER, nullable: true },
+        fat_g: { type: Type.NUMBER, nullable: true },
+        saturated_fat_g: { type: Type.NUMBER, nullable: true },
+        trans_fat_g: { type: Type.NUMBER, nullable: true },
+        fiber_g: { type: Type.NUMBER, nullable: true },
+        sodium_mg: { type: Type.NUMBER, nullable: true },
+      },
+      required: [
+        'energy_kcal',
+        'protein_g',
+        'carbs_g',
+        'total_sugar_g',
+        'added_sugar_g',
+        'fat_g',
+        'saturated_fat_g',
+        'trans_fat_g',
+        'fiber_g',
+        'sodium_mg',
+      ],
+    },
+    allergens: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    veg_nonveg_mark: {
+      type: Type.STRING,
+      enum: ['veg', 'non-veg', 'unknown'],
+    },
+    expiry_or_best_before: { type: Type.STRING, nullable: true },
+    additives: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          code: { type: Type.STRING },
+          name: { type: Type.STRING },
+          note: { type: Type.STRING },
+        },
+        required: ['code', 'name', 'note'],
+      },
+    },
+    red_flags: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          ingredient: { type: Type.STRING },
+          reason: { type: Type.STRING },
+          severity: { type: Type.INTEGER },
+        },
+        required: ['ingredient', 'reason', 'severity'],
+      },
+    },
+    health_score: { type: Type.NUMBER },
+    verdict: {
+      type: Type.STRING,
+      enum: ['Safe', 'Caution', 'Avoid'],
+    },
+    verdict_reason: { type: Type.STRING },
+    score_explanation: { type: Type.STRING },
+    healthier_alternatives: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+  },
+  required: [
+    'image_readable',
+    'product_name',
+    'serving_size_g',
+    'servings_per_pack',
+    'ingredients',
+    'nutrition_per_100g',
+    'allergens',
+    'veg_nonveg_mark',
+    'expiry_or_best_before',
+    'additives',
+    'red_flags',
+    'health_score',
+    'verdict',
+    'verdict_reason',
+    'score_explanation',
+    'healthier_alternatives',
+  ],
+};
+
+const lieDetectorSchema = {
+  type: Type.OBJECT,
+  properties: {
+    image_readable: { type: Type.BOOLEAN },
+    unreadable_reason: { type: Type.STRING, nullable: true },
+    claims: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          claim: { type: Type.STRING },
+          evidence: { type: Type.STRING },
+          verdict: { type: Type.STRING, enum: ['True', 'Misleading', 'False'] },
+          severity: { type: Type.INTEGER },
+        },
+        required: ['claim', 'evidence', 'verdict', 'severity'],
+      },
+    },
+    sugar_names_found: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    sugar_teaspoons_per_serving: { type: Type.NUMBER },
+    sugar_teaspoons_per_pack: { type: Type.NUMBER },
+    full_pack_nutrition: {
+      type: Type.OBJECT,
+      properties: {
+        energy_kcal: { type: Type.NUMBER },
+        sugar_g: { type: Type.NUMBER },
+        sodium_mg: { type: Type.NUMBER },
+        fat_g: { type: Type.NUMBER },
+      },
+      required: ['energy_kcal', 'sugar_g', 'sodium_mg', 'fat_g'],
+    },
+    honesty_score: { type: Type.NUMBER },
+    summary: { type: Type.STRING },
+  },
+  required: [
+    'image_readable',
+    'claims',
+    'sugar_names_found',
+    'sugar_teaspoons_per_serving',
+    'sugar_teaspoons_per_pack',
+    'full_pack_nutrition',
+    'honesty_score',
+    'summary',
+  ],
+};
+
+function isValidScanPayload(obj: unknown): obj is Record<string, unknown> {
+  if (!obj || typeof obj !== 'object') return false;
+  const o = obj as Record<string, unknown>;
+  if (typeof o.image_readable !== 'boolean') return false;
+  if (!o.image_readable) return true;
+  return (
+    Array.isArray(o.ingredients) &&
+    typeof o.nutrition_per_100g === 'object' &&
+    o.nutrition_per_100g !== null &&
+    Array.isArray(o.allergens) &&
+    typeof o.health_score === 'number' &&
+    (o.verdict === 'Safe' || o.verdict === 'Caution' || o.verdict === 'Avoid') &&
+    typeof o.verdict_reason === 'string'
+  );
+}
+
+function isValidLiePayload(obj: unknown): obj is Record<string, unknown> {
+  if (!obj || typeof obj !== 'object') return false;
+  const o = obj as Record<string, unknown>;
+  if (typeof o.image_readable !== 'boolean') return false;
+  if (!o.image_readable) return true;
+  return (
+    Array.isArray(o.claims) &&
+    Array.isArray(o.sugar_names_found) &&
+    typeof o.sugar_teaspoons_per_serving === 'number' &&
+    typeof o.sugar_teaspoons_per_pack === 'number' &&
+    typeof o.full_pack_nutrition === 'object' &&
+    o.full_pack_nutrition !== null &&
+    typeof o.honesty_score === 'number' &&
+    typeof o.summary === 'string'
+  );
+}
+
+function mapGeminiError(err: unknown): { status: number; code: string; message: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return {
+      status: 429,
+      code: 'QUOTA_EXCEEDED',
+      message: 'API quota temporarily reached. Please try again shortly or explore the built-in sample labels.',
+    };
+  }
+  if (lower.includes('403') || lower.includes('permission_denied') || lower.includes('api_key_invalid') || lower.includes('api key')) {
+    return {
+      status: 403,
+      code: 'API_KEY_ERROR',
+      message: 'Gemini API key is missing or invalid in Settings > Secrets. You can still test the app using sample labels.',
+    };
+  }
+  return {
+    status: 500,
+    code: 'ANALYSIS_FAILED',
+    message: 'Could not analyze this label right now. Please retry or try a sample label.',
+  };
+}
+
+const app = express();
+app.use(express.json({ limit: '25mb' }));
+
+app.post('/api/scan-label', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    return res.status(503).json({
+      error: 'API_KEY_MISSING',
+      message: 'Gemini API key is not configured on the server. Try the built-in sample labels while configuring Settings > Secrets.',
+    });
+  }
+
+  const { image, profiles = [], language = 'English' } = req.body ?? {};
+  const parsedImg = parseDataUrl(image);
+  if (!parsedImg) {
+    return res.status(400).json({
+      error: 'INVALID_IMAGE',
+      message: 'Please provide a valid food label image.',
+    });
+  }
+
+  const prompt = [
+    'Analyze this packaged food back-of-pack label photo.',
+    'Extract product_name, serving_size_g, servings_per_pack, ingredients in printed order, nutrition_per_100g (convert from per-serving to per-100g ONLY if per-100g is absent and serving_size_g is explicitly printed; otherwise set missing fields to null), declared and implied allergens, veg_nonveg_mark (green dot = veg, brown/red dot = non-veg, else unknown), expiry_or_best_before, additives (E-numbers/INS codes with plain-language meaning), and red_flags (excess sugar, refined flour/maida, palm oil, artificial colours, sweeteners, preservatives, high sodium; severity 1=mild, 2=moderate, 3=high).',
+    'Compute health_score (0 to 100) and verdict ("Safe", "Caution", or "Avoid") tailored to the user profile.',
+    'Provide 1 or 2 generic healthier_alternatives (product types, never brand names).',
+  ].join(' ');
+
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents: {
+          parts: [
+            { inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data } },
+            { text: prompt },
+          ],
+        },
+        config: {
+          systemInstruction: buildSystemInstruction(
+            Array.isArray(profiles) ? profiles : [],
+            typeof language === 'string' ? language : 'English'
+          ),
+          responseMimeType: 'application/json',
+          responseSchema: scanSchema,
+        },
+      });
+
+      const rawText = (response.text ?? '').trim();
+      const parsedJson = JSON.parse(rawText);
+      if (!isValidScanPayload(parsedJson)) {
+        throw new Error('Model returned JSON outside expected schema.');
+      }
+
+      if (parsedJson.image_readable === false) {
+        return res.status(422).json({
+          error: 'UNREADABLE_IMAGE',
+          message:
+            typeof parsedJson.unreadable_reason === 'string' && parsedJson.unreadable_reason
+              ? parsedJson.unreadable_reason
+              : 'The image appears blurry, dark, or does not show a packaged food label.',
+        });
+      }
+
+      const { image_readable: _ir, unreadable_reason: _ur, ...cleanResult } = parsedJson;
+      return res.json(cleanResult);
+    } catch (err) {
+      lastError = err;
+      if (err instanceof SyntaxError || (err instanceof Error && err.message.includes('schema'))) {
+        continue;
+      }
+      break;
+    }
+  }
+
+  const mapped = mapGeminiError(lastError);
+  return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+});
+
+app.post('/api/lie-detector', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    return res.status(503).json({
+      error: 'API_KEY_MISSING',
+      message: 'Gemini API key is not configured on the server. Try the built-in sample Lie Detector demo.',
+    });
+  }
+
+  const { frontImage, backImage, profiles = [], language = 'English' } = req.body ?? {};
+  const parsedFront = parseDataUrl(frontImage);
+  const parsedBack = parseDataUrl(backImage);
+  if (!parsedFront || !parsedBack) {
+    return res.status(400).json({
+      error: 'INVALID_IMAGE',
+      message: 'Please upload both the front and back photos of the food pack.',
+    });
+  }
+
+  const prompt = [
+    'Image 1 is the FRONT of the food package. Image 2 is the BACK of the food package.',
+    '1. Extract every marketing claim visible on the front (e.g., "no added sugar", "healthy", "high protein", "made with real fruit", "multigrain", "low fat", "natural", "sugar free", "trans-fat free").',
+    '2. Compare each front claim strictly against the ingredients list and nutrition table on the back.',
+    '3. For each claim return: claim, evidence (short factual sentence), verdict ("True", "Misleading", or "False"), and severity (1=minor, 2=notable, 3=major).',
+    '4. Sugar Splitting Detector: detect ALL sugar-type ingredient names on the back (sugar, glucose syrup, dextrose, fructose, maltodextrin, invert syrup, jaggery, honey, fruit juice concentrate, corn syrup, molasses, sucrose, etc.). List them in sugar_names_found, and calculate sugar_teaspoons_per_serving and sugar_teaspoons_per_pack (1 teaspoon = 4g sugar).',
+    '5. Serving-Size Trap: calculate full_pack_nutrition (energy_kcal, sugar_g, sodium_mg, fat_g) for the entire pack using servings_per_pack or pack net weight.',
+    '6. Return honesty_score (0-100) and a concise summary (e.g., "3 of 4 claims are misleading.").',
+  ].join(' ');
+
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents: {
+          parts: [
+            { inlineData: { mimeType: parsedFront.mimeType, data: parsedFront.data } },
+            { inlineData: { mimeType: parsedBack.mimeType, data: parsedBack.data } },
+            { text: prompt },
+          ],
+        },
+        config: {
+          systemInstruction: buildSystemInstruction(
+            Array.isArray(profiles) ? profiles : [],
+            typeof language === 'string' ? language : 'English'
+          ),
+          responseMimeType: 'application/json',
+          responseSchema: lieDetectorSchema,
+        },
+      });
+
+      const rawText = (response.text ?? '').trim();
+      const parsedJson = JSON.parse(rawText);
+      if (!isValidLiePayload(parsedJson)) {
+        throw new Error('Model returned JSON outside expected schema.');
+      }
+
+      if (parsedJson.image_readable === false) {
+        return res.status(422).json({
+          error: 'UNREADABLE_IMAGE',
+          message:
+            typeof parsedJson.unreadable_reason === 'string' && parsedJson.unreadable_reason
+              ? parsedJson.unreadable_reason
+              : 'One or both photos are blurry, dark, or not a packaged food label.',
+        });
+      }
+
+      const { image_readable: _ir, unreadable_reason: _ur, ...cleanResult } = parsedJson;
+      return res.json(cleanResult);
+    } catch (err) {
+      lastError = err;
+      if (err instanceof SyntaxError || (err instanceof Error && err.message.includes('schema'))) {
+        continue;
+      }
+      break;
+    }
+  }
+
+  const mapped = mapGeminiError(lastError);
+  return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+});
+
+async function startServer() {
+  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.join(__dirname, 'dist', 'index.html'));
+
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, HOST, () => {
+    console.log(`SmartPack running on http://${HOST}:${PORT}`);
+  });
+}
+
+startServer();
