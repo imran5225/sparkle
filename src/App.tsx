@@ -37,6 +37,7 @@ import {
   syncUserPreferences,
 } from './firebase';
 import { getEstimatedServingNutrition } from './utils/nutrition';
+import { parseSafeJson, runScanEndpointDiagnostic } from './api-diagnostic';
 import { LoginPage } from './components/LoginPage';
 import { ScannerBox } from './components/ScannerBox';
 import { ScanResultView } from './components/ScanResultView';
@@ -248,18 +249,27 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ image: imageToScan, profiles, language }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const rawText = await res.text();
+      const data = parseSafeJson(rawText);
+      if (!res.ok || !data) {
+        void runScanEndpointDiagnostic({
+          originalStatus: res.status,
+          originalResponse: rawText,
+        });
         setScanError({
-          code: data.error || 'ANALYSIS_FAILED',
-          message: data.message || 'Unable to analyze this image right now.',
+          code: typeof data?.error === 'string' ? data.error : 'ANALYSIS_FAILED',
+          message:
+            typeof data?.message === 'string'
+              ? data.message
+              : `Unable to analyze this image right now (HTTP ${res.status}).`,
         });
         return;
       }
-      const parsed = data as ScanResult;
+      const parsed = data as unknown as ScanResult;
       setScanResult(parsed);
       saveToHistory(parsed, imageToScan);
-    } catch {
+    } catch (err) {
+      void runScanEndpointDiagnostic({ originalError: err });
       setScanError({
         code: 'NETWORK_ERROR',
         message: 'Could not reach the SmartPack analyzer. Try one of the sample labels below.',

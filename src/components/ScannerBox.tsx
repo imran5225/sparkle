@@ -258,8 +258,14 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
             <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-2 flex-1">
               <p className="text-sm font-bold">
-                {error?.code === 'UNREADABLE_IMAGE'
+                {localError
+                  ? 'Could not load that image'
+                  : error?.code === 'UNREADABLE_IMAGE'
                   ? 'Could not read that label clearly'
+                  : error?.code === 'API_KEY_MISSING' || error?.code === 'API_KEY_ERROR'
+                  ? 'Gemini API key required in Settings > Secrets'
+                  : error?.code === 'QUOTA_EXCEEDED'
+                  ? 'API quota reached'
                   : 'Unable to analyze right now'}
               </p>
               <p className="text-sm text-rose-800">
