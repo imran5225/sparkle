@@ -39,21 +39,54 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleGoogleSignIn = async () => {
+    if (isLoading) return;
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      await signInWithGoogle();
+      const credential = await signInWithGoogle();
+      if (credential.user && !credential.user.emailVerified) {
+        setErrorMsg(
+          'Your Google account email is not verified. Cloud sync requires a verified email, or you can continue as a guest.'
+        );
+      }
     } catch (err: unknown) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code: unknown }).code)
           : '';
+      console.error('[SmartPack Auth Error]', code || 'unknown', err);
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setErrorMsg('Sign-in popup was closed. Click below to try again.');
+        setErrorMsg('Sign-in popup was closed before completing. Click below to try again.');
       } else if (code === 'auth/popup-blocked') {
-        setErrorMsg('Your browser blocked the sign-in popup. Please allow popups for this site and try again.');
+        setErrorMsg(
+          'Your browser blocked the sign-in popup. Please allow popups for this site and try again, or continue as a guest.'
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setErrorMsg(
+          `This domain (${host || 'current host'}) is not in Firebase Authorized Domains. Add it in Firebase Console → Authentication → Settings → Authorized domains, or continue as a guest.`
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setErrorMsg(
+          'Google Sign-In is disabled in Firebase Authentication settings. Enable the Google provider in Firebase Console, or continue as a guest.'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setErrorMsg(
+          'Network error reaching Google sign-in servers. Check your internet connection and try again.'
+        );
+      } else if (code === 'auth/too-many-requests') {
+        setErrorMsg('Too many sign-in attempts. Please wait a minute and try again.');
+      } else if (code === 'auth/user-disabled') {
+        setErrorMsg('This account has been disabled in Firebase Authentication.');
+      } else if (code === 'auth/web-storage-unsupported') {
+        setErrorMsg(
+          'Browser storage/cookies are blocked, preventing Google Sign-In. Enable third-party cookies or continue as a guest.'
+        );
       } else {
-        setErrorMsg('Unable to complete Google Sign-In right now. You can retry or continue as a guest.');
+        setErrorMsg(
+          `Unable to complete Google Sign-In${code ? ` (${code})` : ''}. You can retry or continue as a guest.`
+        );
       }
     } finally {
       setIsLoading(false);

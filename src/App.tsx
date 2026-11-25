@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  AlertCircle,
   Camera,
   Check,
   Contrast,
@@ -10,9 +11,11 @@ import {
   Languages,
   LogIn,
   LogOut,
+  RotateCcw,
   Scale,
   ScanLine,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type {
   ActiveTab,
@@ -29,6 +32,8 @@ import {
   clearUserScansInFirestore,
   ensureDailyTrackingInitialized,
   getTodayDateKey,
+  normalizeAppLanguage,
+  normalizeHealthProfiles,
   saveScanWithDailyTracking,
   signOutUser,
   subscribeDailyTracking,
@@ -53,19 +58,18 @@ export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [guestMode, setGuestMode] = useState(false);
-  const [asyncError, setAsyncError] = useState<Error | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncRetryKey, setSyncRetryKey] = useState(0);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [language, setLanguage] = useState<AppLanguage>(() => {
-    const saved = localStorage.getItem(STORAGE_LANG_KEY);
-    return saved === 'Tamil' || saved === 'Hindi' || saved === 'English' ? saved : 'English';
+    return normalizeAppLanguage(localStorage.getItem(STORAGE_LANG_KEY));
   });
   const [profiles, setProfiles] = useState<HealthProfileOption[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_PROFILES_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        return normalizeHealthProfiles(JSON.parse(raw));
       }
     } catch {
       // ignore storage errors
@@ -98,69 +102,153 @@ export function App() {
   const [compareLeft, setCompareLeft] = useState<ScanResult | null>(null);
   const [dailyTracking, setDailyTracking] = useState<DailyTrackingData | null>(null);
 
-  if (asyncError) {
-    throw asyncError;
-  }
+  const formatSyncError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    let inner = raw;
+    if (raw.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw) as { error?: string };
+        if (typeof parsed.error === 'string') inner = parsed.error;
+      } catch {
+        // use raw
+      }
+    }
+    const lower = inner.toLowerCase();
+    if (lower.includes('permission') || lower.includes('insufficient')) {
+      return 'Cloud sync permission was denied. Please sign out and sign back in, or continue using SmartPack locally.';
+    }
+    if (lower.includes('quota')) {
+      return 'Cloud sync daily database quota was reached. You can continue scanning locally.';
+    }
+    if (lower.includes('offline') || lower.includes('network') || lower.includes('unavailable')) {
+      return 'Cloud sync is temporarily offline. Your scans are still available on this device.';
+    }
+    return 'Unable to sync with your cloud account right now. You can retry or continue locally.';
+  };
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      if (!firebaseUser) {
-        setDailyTracking(null);
+    let resolved = false;
+    const timeoutId = window.setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        setAuthReady(true);
       }
-      setAuthReady(true);
-    });
-    return () => unsub();
+    }, 5000);
+
+    const unsub = onAuthStateChanged(
+      auth,
+      (firebaseUser) => {
+        resolved = true;
+        window.clearTimeout(timeoutId);
+        setUser(firebaseUser);
+        setSyncError(null);
+        if (!firebaseUser) {
+          setDailyTracking(null);
+        } else {
+          setGuestMode(false);
+        }
+        setAuthReady(true);
+      },
+      (err) => {
+        resolved = true;
+        window.clearTimeout(timeoutId);
+        console.error('[SmartPack Auth Listener Error]', err);
+        setUser(null);
+        setDailyTracking(null);
+        setAuthReady(true);
+      }
+    );
+    return () => {
+      window.clearTimeout(timeoutId);
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
     if (!authReady || !user) return;
+    if (!user.emailVerified) {
+      setSyncError(
+        'Cloud sync requires a verified Google email address. You can still scan and compare labels locally.'
+      );
+      return;
+    }
+
+    let cancelled = false;
     let seeded = false;
+    let unsubPrefs: (() => void) | null = null;
+    let unsubScans: (() => void) | null = null;
+    let unsubDaily: (() => void) | null = null;
     const todayKey = getTodayDateKey();
 
-    void ensureDailyTrackingInitialized(user.uid, todayKey).catch((err) => {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    });
+    void user
+      .getIdToken()
+      .then(() => {
+        if (cancelled) return;
 
-    const unsubPrefs = subscribeUserPreferences(
-      user.uid,
-      (prefs) => {
-        if (prefs) {
-          setProfiles(prefs.profiles);
-          setLanguage(prefs.language);
-        } else if (!seeded) {
-          seeded = true;
-          void syncUserPreferences(user, profiles, language).catch((err) => {
-            setAsyncError(err instanceof Error ? err : new Error(String(err)));
-          });
+        void ensureDailyTrackingInitialized(user.uid, todayKey).catch((err) => {
+          if (!cancelled) setSyncError(formatSyncError(err));
+        });
+
+        unsubPrefs = subscribeUserPreferences(
+          user.uid,
+          (prefs) => {
+            if (cancelled) return;
+            setSyncError(null);
+            if (prefs) {
+              setProfiles(normalizeHealthProfiles(prefs.profiles));
+              setLanguage(normalizeAppLanguage(prefs.language));
+            } else if (!seeded) {
+              seeded = true;
+              void syncUserPreferences(user, profiles, language).catch((err) => {
+                if (!cancelled) setSyncError(formatSyncError(err));
+              });
+            }
+          },
+          (err) => {
+            if (!cancelled) setSyncError(formatSyncError(err));
+          }
+        );
+
+        unsubScans = subscribeUserScans(
+          user.uid,
+          (cloudHistory) => {
+            if (cancelled) return;
+            setSyncError(null);
+            setHistory(cloudHistory);
+          },
+          (err) => {
+            if (!cancelled) setSyncError(formatSyncError(err));
+          }
+        );
+
+        unsubDaily = subscribeDailyTracking(
+          user.uid,
+          todayKey,
+          (tracking) => {
+            if (cancelled) return;
+            setDailyTracking(tracking);
+          },
+          (err) => {
+            if (!cancelled) setSyncError(formatSyncError(err));
+          }
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.error('[SmartPack Token Refresh Error]', err);
+          setSyncError(
+            'Your sign-in session expired or could not be verified. Please sign out and sign back in.'
+          );
         }
-      },
-      (err) => setAsyncError(err)
-    );
-
-    const unsubScans = subscribeUserScans(
-      user.uid,
-      (cloudHistory) => {
-        setHistory(cloudHistory);
-      },
-      (err) => setAsyncError(err)
-    );
-
-    const unsubDaily = subscribeDailyTracking(
-      user.uid,
-      todayKey,
-      (tracking) => {
-        setDailyTracking(tracking);
-      },
-      (err) => setAsyncError(err)
-    );
+      });
 
     return () => {
-      unsubPrefs();
-      unsubScans();
-      unsubDaily();
+      cancelled = true;
+      unsubPrefs?.();
+      unsubScans?.();
+      unsubDaily?.();
     };
-  }, [authReady, user]);
+  }, [authReady, user, syncRetryKey]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(profiles));
@@ -171,20 +259,42 @@ export function App() {
   }, [language]);
 
   useEffect(() => {
+    if (user) return;
     try {
       localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(history.slice(0, 30)));
     } catch {
       // ignore quota limits
     }
-  }, [history]);
+  }, [history, user]);
 
   const copy = UI_COPY[language];
 
+  const handleSignOut = async () => {
+    setGuestMode(false);
+    setSyncError(null);
+    setDailyTracking(null);
+    setHistory([]);
+    setScanResult(null);
+    setScanImage(null);
+    setCompareLeft(null);
+    setActiveTab('home');
+    try {
+      localStorage.removeItem(STORAGE_HISTORY_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    try {
+      await signOutUser();
+    } catch (err) {
+      console.error('[SmartPack Sign Out Error]', err);
+    }
+  };
+
   const handleLanguageChange = (nextLang: AppLanguage) => {
     setLanguage(nextLang);
-    if (user) {
+    if (user && user.emailVerified) {
       void syncUserPreferences(user, profiles, nextLang).catch((err) => {
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        setSyncError(formatSyncError(err));
       });
     }
   };
@@ -203,9 +313,9 @@ export function App() {
           next = [...withoutNone, option];
         }
       }
-      if (user) {
+      if (user && user.emailVerified) {
         void syncUserPreferences(user, next, language).catch((err) => {
-          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+          setSyncError(formatSyncError(err));
         });
       }
       return next;
@@ -223,7 +333,7 @@ export function App() {
     };
     setHistory((prev) => [newItem, ...prev]);
 
-    if (user) {
+    if (user && user.emailVerified) {
       const est = getEstimatedServingNutrition(result);
       void saveScanWithDailyTracking(
         user.uid,
@@ -235,7 +345,7 @@ export function App() {
         language,
         getTodayDateKey()
       ).catch((err) => {
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        setSyncError(formatSyncError(err));
       });
     }
   };
@@ -394,10 +504,7 @@ export function App() {
             {user ? (
               <button
                 type="button"
-                onClick={() => {
-                  setGuestMode(false);
-                  void signOutUser();
-                }}
+                onClick={() => void handleSignOut()}
                 aria-label="Sign out"
                 className="min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 flex items-center gap-2 whitespace-nowrap shrink-0"
               >
@@ -430,6 +537,47 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-24 md:pb-10">
+        {syncError && (
+          <div
+            role="status"
+            className="mb-6 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{syncError}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncError(null);
+                  setSyncRetryKey((k) => k + 1);
+                }}
+                className="min-h-[36px] px-3 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                Retry
+              </button>
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="min-h-[36px] px-3 rounded-lg border border-amber-400 bg-white hover:bg-amber-100 text-amber-950 text-xs font-bold"
+                >
+                  Sign out
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss sync notice"
+                onClick={() => setSyncError(null)}
+                className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-amber-100 text-amber-800 inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
         {activeTab === 'home' && (
           <div className="space-y-8">
             {/* Hero + Language Toggle */}
@@ -728,9 +876,9 @@ export function App() {
             onClearHistory={() => {
               const ids = history.map((h) => h.id);
               setHistory([]);
-              if (user) {
+              if (user && user.emailVerified) {
                 void clearUserScansInFirestore(user.uid, ids, getTodayDateKey()).catch((err) => {
-                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                  setSyncError(formatSyncError(err));
                 });
               }
             }}

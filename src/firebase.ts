@@ -1,7 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserSessionPersistence,
   getAuth,
   GoogleAuthProvider,
+  inMemoryPersistence,
+  setPersistence,
   signInWithPopup,
   signOut,
   type User,
@@ -15,7 +19,6 @@ import {
   getFirestore,
   limit,
   onSnapshot,
-  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -101,7 +104,50 @@ async function testConnection() {
 }
 void testConnection();
 
+const VALID_PROFILE_SET = new Set<HealthProfileOption>([
+  'Diabetic',
+  'High BP',
+  'Nut allergy',
+  'Lactose intolerant',
+  'Vegan',
+  'Vegetarian',
+  'Gluten-free',
+  'None',
+]);
+
+export function normalizeHealthProfiles(profiles: unknown): HealthProfileOption[] {
+  if (!Array.isArray(profiles)) return ['None'];
+  const unique: HealthProfileOption[] = [];
+  for (const item of profiles) {
+    if (
+      typeof item === 'string' &&
+      VALID_PROFILE_SET.has(item as HealthProfileOption) &&
+      !unique.includes(item as HealthProfileOption)
+    ) {
+      unique.push(item as HealthProfileOption);
+    }
+  }
+  const filtered = unique.filter((p) => p !== 'None');
+  if (filtered.length > 0) return filtered.slice(0, 8);
+  return ['None'];
+}
+
+export function normalizeAppLanguage(language: unknown): AppLanguage {
+  return language === 'Tamil' || language === 'Hindi' || language === 'English'
+    ? language
+    : 'English';
+}
+
 export async function signInWithGoogle() {
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+    } catch {
+      await setPersistence(auth, inMemoryPersistence).catch(() => undefined);
+    }
+  }
   return signInWithPopup(auth, googleProvider);
 }
 
@@ -115,14 +161,15 @@ export async function syncUserPreferences(
   language: AppLanguage
 ): Promise<void> {
   const path = `users/${user.uid}`;
-  const validProfiles = (profiles.length > 0 ? profiles : ['None']).slice(0, 8);
+  const validProfiles = normalizeHealthProfiles(profiles);
+  const validLanguage = normalizeAppLanguage(language);
   try {
     await setDoc(doc(db, 'users', user.uid), {
       uid: user.uid,
       displayName: (user.displayName || '').slice(0, 120),
       photoURL: (user.photoURL || '').slice(0, 500),
       profiles: validProfiles,
-      language,
+      language: validLanguage,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -260,11 +307,14 @@ export async function saveScanWithDailyTracking(
 ): Promise<void> {
   const safeId = scanId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || `scan-${Date.now()}`;
   const scanPath = `users/${userId}/scans/${safeId}`;
-  const productName = (result.product_name || 'Packaged Food Label').slice(0, 200);
+  const productName = (result.product_name || '').trim().slice(0, 200) || 'Packaged Food Label';
+  const validVerdict =
+    result.verdict === 'Safe' || result.verdict === 'Avoid' ? result.verdict : 'Caution';
   const clampedScore = Math.max(0, Math.min(100, Math.round(result.health_score || 0)));
   const clampedSugar = Math.max(0, Math.min(1000, Number(sugarPerServingG) || 0));
   const clampedSodium = Math.max(0, Math.min(50000, Number(sodiumPerServingMg) || 0));
-  const validProfiles = (profiles.length > 0 ? profiles : ['None']).slice(0, 8);
+  const validProfiles = normalizeHealthProfiles(profiles);
+  const validLanguage = normalizeAppLanguage(language);
 
   const scanRef = doc(db, 'users', userId, 'scans', safeId);
   const dailyRef = doc(db, 'users', userId, 'dailyTracking', dateKey);
@@ -284,12 +334,12 @@ export async function saveScanWithDailyTracking(
       tx.set(scanRef, {
         userId,
         productName,
-        verdict: result.verdict,
+        verdict: validVerdict,
         healthScore: clampedScore,
         sugarPerServingG: clampedSugar,
         sodiumPerServingMg: clampedSodium,
         profiles: validProfiles,
-        language,
+        language: validLanguage,
         result: sanitizeForFirestore(result),
         createdAt: serverTimestamp(),
       });
@@ -314,31 +364,32 @@ export function subscribeUserScans(
   onError?: (err: Error) => void
 ): () => void {
   const path = `users/${userId}/scans`;
+  // Single-field equality filter avoids requiring a manual composite index for (userId, createdAt)
+  // while still satisfying the security rule check `resource.data.userId == request.auth.uid`.
   const q = query(
     collection(db, 'users', userId, 'scans'),
     where('userId', '==', userId),
-    orderBy('createdAt', 'desc'),
-    limit(30)
+    limit(200)
   );
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const items: HistoryItem[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        const ts = data.createdAt as Timestamp | undefined;
-        const millis = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
-        return {
-          id: d.id,
-          timestamp: millis,
-          result: data.result as ScanResult,
-          profiles: Array.isArray(data.profiles) ? (data.profiles as HealthProfileOption[]) : ['None'],
-          language:
-            data.language === 'Tamil' || data.language === 'Hindi' || data.language === 'English'
-              ? data.language
-              : 'English',
-        };
-      });
+      const items: HistoryItem[] = snapshot.docs
+        .map((d) => {
+          const data = d.data();
+          const ts = data.createdAt as Timestamp | undefined;
+          const millis = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
+          return {
+            id: d.id,
+            timestamp: millis,
+            result: data.result as ScanResult,
+            profiles: normalizeHealthProfiles(data.profiles),
+            language: normalizeAppLanguage(data.language),
+          };
+        })
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, 30);
       onData(items);
     },
     (error) => {
