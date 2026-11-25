@@ -559,7 +559,7 @@ export function App() {
               </div>
 
               {showSamplePicker && (
-                <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3 pt-4 border-t border-slate-100">
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-100">
                   {SAMPLE_LABELS.map((sample) => {
                     const tone =
                       sample.badge === 'Safe'

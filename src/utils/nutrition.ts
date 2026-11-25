@@ -41,9 +41,12 @@ export async function compressImageFile(file: File | Blob): Promise<string> {
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
 
-        let compressed = canvas.toDataURL('image/jpeg', 0.9);
-        if (compressed.length > 2_500_000) {
-          compressed = canvas.toDataURL('image/jpeg', 0.8);
+        let compressed = canvas.toDataURL('image/jpeg', 0.88);
+        if (compressed.length > 1_600_000) {
+          compressed = canvas.toDataURL('image/jpeg', 0.76);
+        }
+        if (compressed.length > 1_800_000) {
+          compressed = canvas.toDataURL('image/jpeg', 0.65);
         }
         resolve(compressed);
       };

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { AppLanguage, HealthProfileOption, LieDetectorResult } from '../types';
 import { UI_COPY } from '../i18n';
-import { SAMPLE_LIE_DETECTOR } from '../data/samples';
+import { SAMPLE_LIE_DETECTOR_PRESETS } from '../data/samples';
 import { speakText, stopSpeech } from '../utils/nutrition';
 import { ScannerBox } from './ScannerBox';
 import { ScoreGauge } from './ScoreGauge';
@@ -52,6 +52,8 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [result, setResult] = useState<LieDetectorResult | null>(null);
+  const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
+  const [showSamplePicker, setShowSamplePicker] = useState(true);
   const [revealedCount, setRevealedCount] = useState<number>(0);
   const [isRevealing, setIsRevealing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -64,13 +66,35 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
   };
 
   useEffect(() => {
-    return () => clearTimers();
+    return () => {
+      clearTimers();
+      stopSpeech();
+    };
   }, []);
 
+  useEffect(() => {
+    if (!selectedSampleId) return;
+    const found = SAMPLE_LIE_DETECTOR_PRESETS.find((p) => p.id === selectedSampleId);
+    if (found) {
+      setResult(found.results[language]);
+    }
+  }, [language, selectedSampleId]);
+
+  const handleFrontImageChange = (dataUrl: string | null) => {
+    setError(null);
+    setFrontImage(dataUrl);
+  };
+
+  const handleBackImageChange = (dataUrl: string | null) => {
+    setError(null);
+    setBackImage(dataUrl);
+  };
+
   const runLieDetector = async () => {
-    if (!frontImage || !backImage) return;
+    if (!frontImage || !backImage || isAnalyzing) return;
     setIsAnalyzing(true);
     setError(null);
+    setSelectedSampleId(null);
     clearTimers();
     setRevealedCount(0);
     setIsRevealing(false);
@@ -78,17 +102,31 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
     try {
       const res = await fetch('/api/lie-detector', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({ frontImage, backImage, profiles, language }),
       });
       const rawText = await res.text();
-      const data = parseSafeJson(rawText);
-      if (!res.ok || !data) {
+      const trimmed = rawText.trim();
+      const data = parseSafeJson(trimmed);
+      const isValidShape =
+        data !== null &&
+        Array.isArray(data.claims) &&
+        Array.isArray(data.sugar_names_found) &&
+        typeof data.full_pack_nutrition === 'object' &&
+        data.full_pack_nutrition !== null;
+
+      if (!res.ok || !isValidShape) {
         setError({
           code: typeof data?.error === 'string' ? data.error : 'ANALYSIS_FAILED',
           message:
             typeof data?.message === 'string'
               ? data.message
+              : trimmed.startsWith('<')
+              ? `Server returned an unexpected HTML page (HTTP ${res.status}). Please refresh and retry.`
               : `Could not verify the front and back labels (HTTP ${res.status}).`,
         });
         return;
@@ -98,19 +136,25 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
     } catch {
       setError({
         code: 'NETWORK_ERROR',
-        message: 'Could not reach the SmartPack analyzer. Try the sample Lie Detector below.',
+        message: 'Could not reach the SmartPack analyzer. Choose a sample product below to test right away.',
       });
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  const loadSampleLieDetector = () => {
+  const loadSampleLieDetector = (presetId: string = SAMPLE_LIE_DETECTOR_PRESETS[0].id) => {
+    const found =
+      SAMPLE_LIE_DETECTOR_PRESETS.find((p) => p.id === presetId) ??
+      SAMPLE_LIE_DETECTOR_PRESETS[0];
     clearTimers();
+    stopSpeech();
+    setIsSpeaking(false);
     setError(null);
     setFrontImage(null);
     setBackImage(null);
-    setResult(SAMPLE_LIE_DETECTOR[language]);
+    setSelectedSampleId(found.id);
+    setResult(found.results[language]);
     setRevealedCount(0);
     setIsRevealing(false);
   };
@@ -181,25 +225,75 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
                 {copy.lieDetectorBtn}
               </h2>
               <p className="text-sm text-slate-600 hc-muted">
-                Upload the front marketing side and back nutrition side to catch exaggerated claims.
+                Upload the front marketing side and back nutrition side, or choose a packaged food product below.
               </p>
             </div>
             <button
               type="button"
-              onClick={loadSampleLieDetector}
+              onClick={() => setShowSamplePicker((prev) => !prev)}
+              aria-expanded={showSamplePicker}
               className="min-h-[44px] px-4 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-sm font-bold flex items-center gap-2 transition-colors whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
-              Try Sample Demo
+              {showSamplePicker ? 'Hide Sample Products' : 'Choose Sample Product'}
             </button>
           </div>
+
+          {showSamplePicker && (
+            <section className="hc-surface rounded-3xl border border-emerald-200 bg-white p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  Choose a Sample Product to Inspect
+                </h3>
+                <span className="text-xs text-slate-500">
+                  Instant claim audit without uploading photos
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {SAMPLE_LIE_DETECTOR_PRESETS.map((preset) => {
+                  const tone =
+                    preset.badge === 'Honest'
+                      ? 'border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100/70 text-emerald-950'
+                      : preset.badge === 'Mixed'
+                      ? 'border-amber-300 bg-amber-50/70 hover:bg-amber-100/70 text-amber-950'
+                      : 'border-rose-300 bg-rose-50/70 hover:bg-rose-100/70 text-rose-950';
+                  const tag =
+                    preset.badge === 'Honest'
+                      ? 'bg-emerald-600 text-white'
+                      : preset.badge === 'Mixed'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-rose-600 text-white';
+
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => loadSampleLieDetector(preset.id)}
+                      className={`rounded-2xl border p-3.5 text-left transition-colors ${tone}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className={`text-xs font-extrabold px-2 py-0.5 rounded-md ${tag}`}>
+                          {preset.badge}
+                        </span>
+                        <span className="text-xs font-mono-num font-bold">
+                          {preset.results[language].honesty_score}/100
+                        </span>
+                      </div>
+                      <div className="font-extrabold text-sm">{preset.label}</div>
+                      <div className="text-xs opacity-80 mt-1">{preset.subtitle}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <ScannerBox
               title="Step 1 · Front of Pack"
               subtitle="Capture marketing claims, badges, and front headlines"
               image={frontImage}
-              onImageChange={setFrontImage}
+              onImageChange={handleFrontImageChange}
               isScanning={isAnalyzing}
               scanningMessages={[
                 'Reading front claims...',
@@ -213,7 +307,7 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
               title="Step 2 · Back of Pack"
               subtitle="Capture ingredients list and nutrition table"
               image={backImage}
-              onImageChange={setBackImage}
+              onImageChange={handleBackImageChange}
               isScanning={isAnalyzing}
               scanningMessages={[
                 'Checking back nutrition...',
@@ -222,7 +316,10 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
               ]}
               error={error}
               onRetry={() => void runLieDetector()}
-              onUseSamples={loadSampleLieDetector}
+              onUseSamples={() => {
+                setShowSamplePicker(true);
+                loadSampleLieDetector(SAMPLE_LIE_DETECTOR_PRESETS[0].id);
+              }}
               compact
             />
           </div>
@@ -246,6 +343,20 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
                 <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-lg">
                   Claim vs. Label Audit
                 </span>
+                {selectedSampleId && (
+                  <select
+                    aria-label="Switch sample product in Lie Detector"
+                    value={selectedSampleId}
+                    onChange={(e) => loadSampleLieDetector(e.target.value)}
+                    className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-800"
+                  >
+                    {SAMPLE_LIE_DETECTOR_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        Product: {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
                 {result.summary}
@@ -280,6 +391,9 @@ export const LieDetectorView: React.FC<LieDetectorViewProps> = ({
                   type="button"
                   onClick={() => {
                     clearTimers();
+                    stopSpeech();
+                    setIsSpeaking(false);
+                    setSelectedSampleId(null);
                     setResult(null);
                   }}
                   className="min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm flex items-center gap-1.5"

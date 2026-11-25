@@ -11,7 +11,8 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "allowJs": true,
     "types": ["node"]
   },
-  "include": ["src", "server.ts", "vite.config.ts"]
+  "include": ["src", "api", "server.ts", "vite.config.ts"]
 }
