@@ -3,7 +3,6 @@ import { Award, CheckCircle2, Scale, Sparkles } from 'lucide-react';
 import type { AppLanguage, HealthProfileOption, HistoryItem, ScanResult } from '../types';
 import { SAMPLE_LABELS } from '../data/samples';
 import { detectProfileAllergenConflicts } from '../utils/nutrition';
-import { parseSafeJson, runScanEndpointDiagnostic } from '../api-diagnostic';
 import { ScannerBox } from './ScannerBox';
 import { ProfileBar } from './ProfileBar';
 
@@ -64,30 +63,21 @@ export const CompareView: React.FC<CompareViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ image: imgData, profiles, language }),
       });
-      const rawText = await res.text();
-      const data = parseSafeJson(rawText);
-      if (!res.ok || !data) {
-        void runScanEndpointDiagnostic({
-          originalStatus: res.status,
-          originalResponse: rawText,
-        });
+      const data = await res.json();
+      if (!res.ok) {
         setScanError({
-          code: typeof data?.error === 'string' ? data.error : 'ANALYSIS_FAILED',
-          message:
-            typeof data?.message === 'string'
-              ? data.message
-              : `Unable to scan this label (HTTP ${res.status}).`,
+          code: data.error || 'ANALYSIS_FAILED',
+          message: data.message || 'Unable to scan this label.',
         });
         return;
       }
-      const scanned = data as unknown as ScanResult;
+      const scanned = data as ScanResult;
       onSaveScan(scanned, imgData);
       if (scanningSlot === 'left') setLeftProduct(scanned);
       else setRightProduct(scanned);
       setScanningSlot(null);
       setSlotImage(null);
-    } catch (err) {
-      void runScanEndpointDiagnostic({ originalError: err });
+    } catch {
       setScanError({
         code: 'NETWORK_ERROR',
         message: 'Could not reach analyzer. You can pick from saved or sample labels instead.',

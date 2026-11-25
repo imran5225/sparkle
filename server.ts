@@ -232,17 +232,7 @@ function isValidLiePayload(obj: unknown): obj is Record<string, unknown> {
   );
 }
 
-function parseModelJson(rawText: string): unknown {
-  const cleaned = rawText
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  return JSON.parse(cleaned);
-}
-
 function mapGeminiError(err: unknown): { status: number; code: string; message: string } {
-  console.error('[SmartPack Gemini Error]', err);
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
   if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
@@ -252,30 +242,11 @@ function mapGeminiError(err: unknown): { status: number; code: string; message: 
       message: 'API quota temporarily reached. Please try again shortly or explore the built-in sample labels.',
     };
   }
-  if (
-    lower.includes('403') ||
-    lower.includes('permission_denied') ||
-    lower.includes('api_key_invalid') ||
-    lower.includes('api key')
-  ) {
+  if (lower.includes('403') || lower.includes('permission_denied') || lower.includes('api_key_invalid') || lower.includes('api key')) {
     return {
       status: 403,
       code: 'API_KEY_ERROR',
       message: 'Gemini API key is missing or invalid in Settings > Secrets. You can still test the app using sample labels.',
-    };
-  }
-  if (lower.includes('404') || lower.includes('not_found')) {
-    return {
-      status: 502,
-      code: 'MODEL_UNAVAILABLE',
-      message: 'The vision model could not be reached. Please retry or try the built-in sample labels.',
-    };
-  }
-  if (lower.includes('400') || lower.includes('invalid_argument')) {
-    return {
-      status: 400,
-      code: 'BAD_IMAGE_REQUEST',
-      message: 'Could not process this image format. Please try taking a new JPEG/PNG photo of the label.',
     };
   }
   return {
@@ -335,7 +306,7 @@ app.post('/api/scan-label', async (req: Request, res: Response) => {
       });
 
       const rawText = (response.text ?? '').trim();
-      const parsedJson = parseModelJson(rawText);
+      const parsedJson = JSON.parse(rawText);
       if (!isValidScanPayload(parsedJson)) {
         throw new Error('Model returned JSON outside expected schema.');
       }
@@ -417,7 +388,7 @@ app.post('/api/lie-detector', async (req: Request, res: Response) => {
       });
 
       const rawText = (response.text ?? '').trim();
-      const parsedJson = parseModelJson(rawText);
+      const parsedJson = JSON.parse(rawText);
       if (!isValidLiePayload(parsedJson)) {
         throw new Error('Model returned JSON outside expected schema.');
       }
@@ -560,7 +531,7 @@ app.post('/api/personal-alternatives', async (req: Request, res: Response) => {
       });
 
       const rawText = (response.text ?? '').trim();
-      const parsedJson = parseModelJson(rawText);
+      const parsedJson = JSON.parse(rawText);
       if (!isValidPersonalAlternativesPayload(parsedJson)) {
         throw new Error('Model returned JSON outside expected schema.');
       }
