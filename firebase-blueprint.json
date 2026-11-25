@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Stores a signed-in user's dietary/health profile preferences and explanation language.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name from Google profile.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Avatar URL from Google profile.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "profiles": {
+          "type": "array",
+          "description": "Selected dietary and health profile chips (max 8)."
+        },
+        "language": {
+          "type": "string",
+          "description": "Preferred explanation language.",
+          "enum": ["English", "Tamil", "Hindi"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "profiles", "language", "updatedAt"]
+    },
+    "ScanRecord": {
+      "title": "ScanRecord",
+      "description": "A single food label scan saved to the user's personal history.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productName": {
+          "type": "string",
+          "description": "Product name extracted from label.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "verdict": {
+          "type": "string",
+          "description": "Overall verdict for the active profile.",
+          "enum": ["Safe", "Caution", "Avoid"]
+        },
+        "healthScore": {
+          "type": "number",
+          "description": "0-100 health score."
+        },
+        "sugarPerServingG": {
+          "type": "number",
+          "description": "Estimated sugar per serving in grams."
+        },
+        "sodiumPerServingMg": {
+          "type": "number",
+          "description": "Estimated sodium per serving in milligrams."
+        },
+        "profiles": {
+          "type": "array",
+          "description": "Health profiles active at scan time (max 8)."
+        },
+        "language": {
+          "type": "string",
+          "description": "Language of the scan explanation.",
+          "enum": ["English", "Tamil", "Hindi"]
+        },
+        "result": {
+          "type": "object",
+          "description": "Full structured ScanResult map returned by Gemini."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the scan was saved."
+        }
+      },
+      "required": [
+        "userId",
+        "productName",
+        "verdict",
+        "healthScore",
+        "sugarPerServingG",
+        "sodiumPerServingMg",
+        "profiles",
+        "language",
+        "result",
+        "createdAt"
+      ]
+    },
+    "DailyTracking": {
+      "title": "DailyTracking",
+      "description": "Daily cumulative sugar and sodium intake summary for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Calendar date key in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "totalSugarG": {
+          "type": "number",
+          "description": "Total sugar in grams across scans logged on this date."
+        },
+        "totalSodiumMg": {
+          "type": "number",
+          "description": "Total sodium in milligrams across scans logged on this date."
+        },
+        "scanCount": {
+          "type": "integer",
+          "description": "Number of scans logged on this date."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "totalSugarG",
+        "totalSodiumMg",
+        "scanCount",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPreference" },
+      "description": "User profile preferences and language settings, owned strictly by {userId}."
+    },
+    "/users/{userId}/scans/{scanId}": {
+      "schema": { "$ref": "#/entities/ScanRecord" },
+      "description": "User's private food label scan history records."
+    },
+    "/users/{userId}/dailyTracking/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyTracking" },
+      "description": "User's private daily sugar and sodium tracking summaries."
+    }
+  }
+}

@@ -418,6 +418,137 @@ app.post('/api/lie-detector', async (req: Request, res: Response) => {
   return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
 });
 
+const personalAlternativesSchema = {
+  type: Type.OBJECT,
+  properties: {
+    coach_summary: { type: Type.STRING },
+    alternatives: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          name: { type: Type.STRING },
+          why_better: { type: Type.STRING },
+          what_to_check: { type: Type.STRING },
+          estimated_sugar_saving_g: { type: Type.NUMBER },
+          estimated_sodium_saving_mg: { type: Type.NUMBER },
+          prep_type: { type: Type.STRING, enum: ['Ready-to-buy', 'Quick swap'] },
+        },
+        required: [
+          'name',
+          'why_better',
+          'what_to_check',
+          'estimated_sugar_saving_g',
+          'estimated_sodium_saving_mg',
+          'prep_type',
+        ],
+      },
+    },
+  },
+  required: ['coach_summary', 'alternatives'],
+};
+
+function isValidPersonalAlternativesPayload(obj: unknown): obj is Record<string, unknown> {
+  if (!obj || typeof obj !== 'object') return false;
+  const o = obj as Record<string, unknown>;
+  return typeof o.coach_summary === 'string' && Array.isArray(o.alternatives);
+}
+
+app.post('/api/personal-alternatives', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    return res.status(503).json({
+      error: 'API_KEY_MISSING',
+      message: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to generate personalized AI swaps.',
+    });
+  }
+
+  const {
+    product,
+    profiles = [],
+    language = 'English',
+    dailyTracking = null,
+    preference = '',
+  } = req.body ?? {};
+
+  if (!product || typeof product !== 'object') {
+    return res.status(400).json({
+      error: 'INVALID_PRODUCT',
+      message: 'Scanned product details are required to generate similar healthier alternatives.',
+    });
+  }
+
+  const safePref = typeof preference === 'string' ? preference.trim().slice(0, 200) : '';
+  const safeProfiles = Array.isArray(profiles) ? profiles : ['None'];
+  const safeLang = typeof language === 'string' ? language : 'English';
+
+  const todaySugar =
+    dailyTracking && typeof dailyTracking.totalSugarG === 'number'
+      ? dailyTracking.totalSugarG
+      : 0;
+  const todaySodium =
+    dailyTracking && typeof dailyTracking.totalSodiumMg === 'number'
+      ? dailyTracking.totalSodiumMg
+      : 0;
+
+  const productSummary = {
+    product_name: product.product_name ?? 'Packaged food item',
+    verdict: product.verdict ?? 'Caution',
+    health_score: product.health_score ?? 50,
+    ingredients: Array.isArray(product.ingredients) ? product.ingredients.slice(0, 15) : [],
+    nutrition_per_100g: product.nutrition_per_100g ?? {},
+    red_flags: Array.isArray(product.red_flags) ? product.red_flags : [],
+    allergens: Array.isArray(product.allergens) ? product.allergens : [],
+  };
+
+  const prompt = [
+    `The user scanned this packaged food product: ${JSON.stringify(productSummary)}.`,
+    `User's health & dietary profile: ${JSON.stringify(safeProfiles)}.`,
+    `User's logged intake so far today: ${todaySugar}g sugar (WHO ceiling 50g/day) and ${todaySodium}mg sodium (WHO ceiling 2000mg/day).`,
+    safePref ? `User's specific preference for the swap: "${safePref}".` : 'User wants healthier similar alternatives in the same food/snack category.',
+    'Suggest 3 to 4 SIMILAR healthier alternatives that satisfy the same craving/occasion (texture, sweet/savory profile, convenience) while strictly respecting all allergies, dietary restrictions, and profile needs.',
+    'For each alternative:',
+    '- "name": generic product type or simple swap name (NEVER use commercial brand names).',
+    '- "why_better": 1-2 friendly sentences explaining why this fits their profile and today\'s sugar/sodium budget compared to the scanned item.',
+    '- "what_to_check": concrete label-reading cue to check on the pack (e.g. "First ingredient whole grain, <4g sugar per 100g, no palm oil").',
+    '- "estimated_sugar_saving_g": realistic non-negative grams of sugar saved per 100g/serving compared to the scanned product.',
+    '- "estimated_sodium_saving_mg": realistic non-negative mg of sodium saved per 100g/serving compared to the scanned product.',
+    '- "prep_type": "Ready-to-buy" or "Quick swap".',
+    `Write coach_summary and all descriptive fields in ${safeLang}. Keep JSON keys and prep_type enum in English.`,
+  ].join('\n');
+
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents: prompt,
+        config: {
+          systemInstruction: buildSystemInstruction(safeProfiles, safeLang),
+          responseMimeType: 'application/json',
+          responseSchema: personalAlternativesSchema,
+        },
+      });
+
+      const rawText = (response.text ?? '').trim();
+      const parsedJson = JSON.parse(rawText);
+      if (!isValidPersonalAlternativesPayload(parsedJson)) {
+        throw new Error('Model returned JSON outside expected schema.');
+      }
+      return res.json(parsedJson);
+    } catch (err) {
+      lastError = err;
+      if (err instanceof SyntaxError || (err instanceof Error && err.message.includes('schema'))) {
+        continue;
+      }
+      break;
+    }
+  }
+
+  const mapped = mapGeminiError(lastError);
+  return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+});
+
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.join(__dirname, 'dist', 'index.html'));
 

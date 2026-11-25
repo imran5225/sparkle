@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Camera,
   Check,
@@ -7,6 +8,8 @@ import {
   History,
   Home,
   Languages,
+  LogIn,
+  LogOut,
   Scale,
   ScanLine,
   Sparkles,
@@ -14,12 +17,27 @@ import {
 import type {
   ActiveTab,
   AppLanguage,
+  DailyTrackingData,
   HealthProfileOption,
   HistoryItem,
   ScanResult,
 } from './types';
 import { LANGUAGES, PROFILE_LABELS, PROFILE_OPTIONS, UI_COPY } from './i18n';
 import { SAMPLE_LABELS } from './data/samples';
+import {
+  auth,
+  clearUserScansInFirestore,
+  ensureDailyTrackingInitialized,
+  getTodayDateKey,
+  saveScanWithDailyTracking,
+  signOutUser,
+  subscribeDailyTracking,
+  subscribeUserPreferences,
+  subscribeUserScans,
+  syncUserPreferences,
+} from './firebase';
+import { getEstimatedServingNutrition } from './utils/nutrition';
+import { LoginPage } from './components/LoginPage';
 import { ScannerBox } from './components/ScannerBox';
 import { ScanResultView } from './components/ScanResultView';
 import { LieDetectorView } from './components/LieDetectorView';
@@ -31,6 +49,11 @@ const STORAGE_HISTORY_KEY = 'smartpack_history_v1';
 const STORAGE_LANG_KEY = 'smartpack_language_v1';
 
 export function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [guestMode, setGuestMode] = useState(false);
+  const [asyncError, setAsyncError] = useState<Error | null>(null);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [language, setLanguage] = useState<AppLanguage>(() => {
     const saved = localStorage.getItem(STORAGE_LANG_KEY);
@@ -72,6 +95,71 @@ export function App() {
 
   // Compare initial pair
   const [compareLeft, setCompareLeft] = useState<ScanResult | null>(null);
+  const [dailyTracking, setDailyTracking] = useState<DailyTrackingData | null>(null);
+
+  if (asyncError) {
+    throw asyncError;
+  }
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      if (!firebaseUser) {
+        setDailyTracking(null);
+      }
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+    let seeded = false;
+    const todayKey = getTodayDateKey();
+
+    void ensureDailyTrackingInitialized(user.uid, todayKey).catch((err) => {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    });
+
+    const unsubPrefs = subscribeUserPreferences(
+      user.uid,
+      (prefs) => {
+        if (prefs) {
+          setProfiles(prefs.profiles);
+          setLanguage(prefs.language);
+        } else if (!seeded) {
+          seeded = true;
+          void syncUserPreferences(user, profiles, language).catch((err) => {
+            setAsyncError(err instanceof Error ? err : new Error(String(err)));
+          });
+        }
+      },
+      (err) => setAsyncError(err)
+    );
+
+    const unsubScans = subscribeUserScans(
+      user.uid,
+      (cloudHistory) => {
+        setHistory(cloudHistory);
+      },
+      (err) => setAsyncError(err)
+    );
+
+    const unsubDaily = subscribeDailyTracking(
+      user.uid,
+      todayKey,
+      (tracking) => {
+        setDailyTracking(tracking);
+      },
+      (err) => setAsyncError(err)
+    );
+
+    return () => {
+      unsubPrefs();
+      unsubScans();
+      unsubDaily();
+    };
+  }, [authReady, user]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(profiles));
@@ -91,15 +179,35 @@ export function App() {
 
   const copy = UI_COPY[language];
 
+  const handleLanguageChange = (nextLang: AppLanguage) => {
+    setLanguage(nextLang);
+    if (user) {
+      void syncUserPreferences(user, profiles, nextLang).catch((err) => {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      });
+    }
+  };
+
   const toggleProfile = (option: HealthProfileOption) => {
     setProfiles((prev) => {
-      if (option === 'None') return ['None'];
-      const withoutNone = prev.filter((p) => p !== 'None');
-      if (withoutNone.includes(option)) {
-        const next = withoutNone.filter((p) => p !== option);
-        return next.length > 0 ? next : ['None'];
+      let next: HealthProfileOption[];
+      if (option === 'None') {
+        next = ['None'];
+      } else {
+        const withoutNone = prev.filter((p) => p !== 'None');
+        if (withoutNone.includes(option)) {
+          const filtered = withoutNone.filter((p) => p !== option);
+          next = filtered.length > 0 ? filtered : ['None'];
+        } else {
+          next = [...withoutNone, option];
+        }
       }
-      return [...withoutNone, option];
+      if (user) {
+        void syncUserPreferences(user, next, language).catch((err) => {
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        });
+      }
+      return next;
     });
   };
 
@@ -113,6 +221,22 @@ export function App() {
       thumbnail,
     };
     setHistory((prev) => [newItem, ...prev]);
+
+    if (user) {
+      const est = getEstimatedServingNutrition(result);
+      void saveScanWithDailyTracking(
+        user.uid,
+        newItem.id,
+        result,
+        est.sugar_g,
+        est.sodium_mg,
+        profiles,
+        language,
+        getTodayDateKey()
+      ).catch((err) => {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      });
+    }
   };
 
   const runScanAnalysis = async (imageToScan: string) => {
@@ -173,6 +297,21 @@ export function App() {
     { id: 'history', label: copy.navHistory, Icon: History },
   ];
 
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="flex flex-col items-center gap-3">
+          <ScanLine className="w-8 h-8 text-emerald-600 animate-pulse" aria-hidden="true" />
+          <p className="text-sm font-bold text-slate-700">Loading SmartPack...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user && !guestMode) {
+    return <LoginPage onContinueGuest={() => setGuestMode(true)} />;
+  }
+
   return (
     <div className={`min-h-screen flex flex-col bg-slate-50 text-slate-900 ${highContrast ? 'hc-mode' : ''}`}>
       {/* Top Bar (3-zone on desktop, compact 52px on mobile) */}
@@ -222,6 +361,40 @@ export function App() {
               <Contrast className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">{copy.highContrast}</span>
             </button>
+
+            {user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setGuestMode(false);
+                  void signOutUser();
+                }}
+                aria-label="Sign out"
+                className="min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'User'}
+                    referrerPolicy="no-referrer"
+                    className="w-5 h-5 rounded-full object-cover"
+                  />
+                ) : null}
+                <span className="hidden sm:inline max-w-[100px] truncate">
+                  {user.displayName?.split(' ')[0] || 'Account'}
+                </span>
+                <LogOut className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setGuestMode(false)}
+                className="min-h-[44px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sign in</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -262,7 +435,7 @@ export function App() {
                       <button
                         key={lang}
                         type="button"
-                        onClick={() => setLanguage(lang)}
+                        onClick={() => handleLanguageChange(lang)}
                         className={`min-h-[44px] px-3.5 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
                           language === lang
                             ? 'bg-emerald-600 text-white shadow-xs'
@@ -478,6 +651,7 @@ export function App() {
                 result={scanResult}
                 profiles={profiles}
                 language={language}
+                dailyTracking={dailyTracking}
                 onScanAnother={() => {
                   setScanResult(null);
                   setScanImage(null);
@@ -516,12 +690,21 @@ export function App() {
         {activeTab === 'history' && (
           <HistoryView
             history={history}
+            dailyTracking={dailyTracking}
             language={language}
             onSelectItem={(item) => {
               setScanResult(item.result);
               setActiveTab('scan');
             }}
-            onClearHistory={() => setHistory([])}
+            onClearHistory={() => {
+              const ids = history.map((h) => h.id);
+              setHistory([]);
+              if (user) {
+                void clearUserScansInFirestore(user.uid, ids, getTodayDateKey()).catch((err) => {
+                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                });
+              }
+            }}
             onGoScan={() => {
               setScanResult(null);
               setActiveTab('scan');

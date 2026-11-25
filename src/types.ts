@@ -86,4 +86,25 @@ export interface HistoryItem {
   thumbnail?: string;
 }
 
+export interface DailyTrackingData {
+  dateKey: string;
+  totalSugarG: number;
+  totalSodiumMg: number;
+  scanCount: number;
+}
+
+export interface PersonalAlternativeItem {
+  name: string;
+  why_better: string;
+  what_to_check: string;
+  estimated_sugar_saving_g: number;
+  estimated_sodium_saving_mg: number;
+  prep_type: 'Ready-to-buy' | 'Quick swap';
+}
+
+export interface PersonalAlternativesResponse {
+  coach_summary: string;
+  alternatives: PersonalAlternativeItem[];
+}
+
 export type ActiveTab = 'home' | 'scan' | 'lie-detector' | 'compare' | 'history';

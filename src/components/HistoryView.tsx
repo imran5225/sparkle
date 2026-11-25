@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react';
 import { ChevronRight, Clock, Trash2 } from 'lucide-react';
-import type { AppLanguage, HistoryItem } from '../types';
+import type { AppLanguage, DailyTrackingData, HistoryItem } from '../types';
 import { getEstimatedServingNutrition } from '../utils/nutrition';
 
 interface HistoryViewProps {
   history: HistoryItem[];
+  dailyTracking?: DailyTrackingData | null;
   language: AppLanguage;
   onSelectItem: (item: HistoryItem) => void;
   onClearHistory: () => void;
@@ -16,11 +17,20 @@ const DAILY_SODIUM_LIMIT_MG = 2000;
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   history,
+  dailyTracking,
   onSelectItem,
   onClearHistory,
   onGoScan,
 }) => {
   const dailyTotals = useMemo(() => {
+    if (dailyTracking) {
+      return {
+        sugar_g: Math.round(dailyTracking.totalSugarG * 10) / 10,
+        sodium_mg: Math.round(dailyTracking.totalSodiumMg),
+        count: dailyTracking.scanCount,
+      };
+    }
+
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const todayTs = startOfToday.getTime();
@@ -37,7 +47,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       },
       { sugar_g: 0, sodium_mg: 0, count: 0 }
     );
-  }, [history]);
+  }, [history, dailyTracking]);
 
   const sugarPct = Math.min(100, Math.round((dailyTotals.sugar_g / DAILY_SUGAR_LIMIT_G) * 100));
   const sodiumPct = Math.min(100, Math.round((dailyTotals.sodium_mg / DAILY_SODIUM_LIMIT_MG) * 100));

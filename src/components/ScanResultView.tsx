@@ -12,7 +12,12 @@ import {
   VolumeX,
   RotateCcw,
 } from 'lucide-react';
-import type { AppLanguage, HealthProfileOption, ScanResult } from '../types';
+import type {
+  AppLanguage,
+  DailyTrackingData,
+  HealthProfileOption,
+  ScanResult,
+} from '../types';
 import { UI_COPY } from '../i18n';
 import {
   computePerServing,
@@ -22,11 +27,13 @@ import {
 } from '../utils/nutrition';
 import { ScoreGauge } from './ScoreGauge';
 import { ProfileBar } from './ProfileBar';
+import { PersonalAlternativesPanel } from './PersonalAlternativesPanel';
 
 interface ScanResultViewProps {
   result: ScanResult;
   profiles: HealthProfileOption[];
   language: AppLanguage;
+  dailyTracking?: DailyTrackingData | null;
   onScanAnother: () => void;
   onCompare: (result: ScanResult) => void;
   onEditProfile: () => void;
@@ -43,6 +50,7 @@ export const ScanResultView: React.FC<ScanResultViewProps> = ({
   result,
   profiles,
   language,
+  dailyTracking,
   onScanAnother,
   onCompare,
   onEditProfile,
@@ -492,6 +500,14 @@ export const ScanResultView: React.FC<ScanResultViewProps> = ({
           </button>
         </section>
       </div>
+
+      {/* Personal AI Coach for similar healthier alternatives */}
+      <PersonalAlternativesPanel
+        product={result}
+        profiles={profiles}
+        language={language}
+        dailyTracking={dailyTracking}
+      />
     </div>
   );
 };
