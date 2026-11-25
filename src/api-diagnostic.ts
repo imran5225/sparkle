@@ -16,10 +16,6 @@ export interface DiagnosticResult {
   latencyMs: number;
 }
 
-// Minimal 1x1 PNG probe payload to verify /api/scan-label reachability and server config
-const PROBE_PNG_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-
 export function parseSafeJson(rawText: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(rawText);
@@ -77,7 +73,7 @@ export async function runScanEndpointDiagnostic(
   const endpoint = '/api/scan-label';
   const startedAt = performance.now();
 
-  console.group('[SmartPack API Diagnostic] Testing /api/scan-label connectivity');
+  console.group('[SmartPack API Diagnostic] Diagnosing /api/scan-label failure');
   if (context.originalStatus !== undefined) {
     console.warn('Original failed HTTP status:', context.originalStatus);
   }
@@ -89,49 +85,37 @@ export async function runScanEndpointDiagnostic(
   }
 
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        image: PROBE_PNG_DATA_URL,
-        profiles: ['None'],
-        language: 'English',
-      }),
-    });
-
+    const res = await fetch('/api/health', { cache: 'no-store' });
     const latencyMs = Math.round(performance.now() - startedAt);
     const rawBody = await res.text();
-    const parsed = parseSafeJson(rawBody);
-    const statusCategory = classifyStatus(res.status);
+    const healthData = parseSafeJson(rawBody);
+    const origParsed = context.originalResponse
+      ? parseSafeJson(context.originalResponse)
+      : null;
+
+    const effectiveStatus = context.originalStatus ?? res.status;
+    const statusCategory = classifyStatus(effectiveStatus);
     const serverErrorCode =
-      parsed && typeof parsed.error === 'string' ? parsed.error : null;
+      origParsed && typeof origParsed.error === 'string' ? origParsed.error : null;
     const serverMessage =
-      parsed && typeof parsed.message === 'string' ? parsed.message : null;
-    const diagnosis = buildDiagnosis(res.status, serverErrorCode, serverMessage);
+      origParsed && typeof origParsed.message === 'string' ? origParsed.message : null;
+    const diagnosis = buildDiagnosis(effectiveStatus, serverErrorCode, serverMessage);
 
     const report: DiagnosticResult = {
       endpoint,
-      reachable: true,
-      status: res.status,
+      reachable: res.ok,
+      status: effectiveStatus,
       statusCategory,
       serverErrorCode,
       serverMessage,
-      rawBody,
+      rawBody: context.originalResponse || rawBody,
       diagnosis,
       latencyMs,
     };
 
-    if (statusCategory === '5xx') {
-      console.error('[5xx Server Error Detected]', report);
-    } else if (statusCategory === '4xx') {
-      console.warn('[4xx Client/API Error Detected]', report);
-    } else {
-      console.info('[2xx Connectivity OK]', report);
-    }
-    console.log('Precise server response body:', rawBody);
-    console.log('Diagnosis:', diagnosis);
+    console.log('Health check:', healthData ?? rawBody);
+    console.log('Diagnostic report:', report);
     console.groupEnd();
-
     return report;
   } catch (networkErr) {
     const latencyMs = Math.round(performance.now() - startedAt);
@@ -145,7 +129,7 @@ export async function runScanEndpointDiagnostic(
         networkErr instanceof Error ? networkErr.message : String(networkErr),
       rawBody: '',
       diagnosis:
-        'Network error: Could not reach /api/scan-label (dev server offline, CORS, or connection interrupted).',
+        'Network error: Could not reach /api/health (dev server offline or connection interrupted).',
       latencyMs,
     };
     console.error('[Network Connectivity Failure]', report);
@@ -160,7 +144,7 @@ export async function runPersonalAiDiagnostic(
   const endpoint = '/api/personal-alternatives';
   const startedAt = performance.now();
 
-  console.group('[SmartPack API Diagnostic] Testing Personal AI connectivity');
+  console.group('[SmartPack API Diagnostic] Diagnosing Personal AI failure');
   if (context.originalStatus !== undefined) {
     console.warn('Original failed HTTP status:', context.originalStatus);
   }
@@ -172,54 +156,35 @@ export async function runPersonalAiDiagnostic(
   }
 
   try {
-    const healthRes = await fetch('/api/health');
+    const healthRes = await fetch('/api/health', { cache: 'no-store' });
+    const latencyMs = Math.round(performance.now() - startedAt);
     const healthRaw = await healthRes.text();
     const healthParsed = parseSafeJson(healthRaw);
-    console.log('/api/health check:', {
-      status: healthRes.status,
-      body: healthParsed ?? healthRaw,
-    });
+    const origParsed = context.originalResponse
+      ? parseSafeJson(context.originalResponse)
+      : null;
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-
-    const latencyMs = Math.round(performance.now() - startedAt);
-    const rawBody = await res.text();
-    const parsed = parseSafeJson(rawBody);
-    const statusCategory = classifyStatus(res.status);
+    const effectiveStatus = context.originalStatus ?? healthRes.status;
+    const statusCategory = classifyStatus(effectiveStatus);
     const serverErrorCode =
-      parsed && typeof parsed.error === 'string' ? parsed.error : null;
+      origParsed && typeof origParsed.error === 'string' ? origParsed.error : null;
     const serverMessage =
-      parsed && typeof parsed.message === 'string' ? parsed.message : null;
-
-    let diagnosis: string;
-    if (res.status === 503 || serverErrorCode === 'API_KEY_MISSING') {
-      diagnosis = `HTTP ${res.status} (5xx): Server is missing GEMINI_API_KEY in Settings > Secrets.`;
-    } else if (res.status === 400 && serverErrorCode === 'INVALID_PRODUCT') {
-      diagnosis = 'HTTP 400 (expected for empty probe): /api/personal-alternatives route is reachable and GEMINI_API_KEY is configured.';
-    } else if (res.status === 404) {
-      diagnosis = 'HTTP 404: /api/personal-alternatives route not found (dev server may need restart).';
-    } else if (!parsed) {
-      diagnosis = `HTTP ${res.status}: Server returned non-JSON response (${rawBody.slice(0, 120)}).`;
-    } else {
-      diagnosis = buildDiagnosis(res.status, serverErrorCode, serverMessage);
-    }
+      origParsed && typeof origParsed.message === 'string' ? origParsed.message : null;
+    const diagnosis = buildDiagnosis(effectiveStatus, serverErrorCode, serverMessage);
 
     const report: DiagnosticResult = {
       endpoint,
-      reachable: true,
-      status: res.status,
+      reachable: healthRes.ok,
+      status: effectiveStatus,
       statusCategory,
       serverErrorCode,
       serverMessage,
-      rawBody,
+      rawBody: context.originalResponse || healthRaw,
       diagnosis,
       latencyMs,
     };
 
+    console.log('Health check:', healthParsed ?? healthRaw);
     console.log('Personal AI diagnostic report:', report);
     console.groupEnd();
     return report;
@@ -235,7 +200,7 @@ export async function runPersonalAiDiagnostic(
         networkErr instanceof Error ? networkErr.message : String(networkErr),
       rawBody: '',
       diagnosis:
-        'Network error: Could not reach /api/personal-alternatives (server offline, restarting, or proxy timeout).',
+        'Network error: Could not reach Personal AI (server offline, restarting, or proxy timeout).',
       latencyMs,
     };
     console.error('[Personal AI Network Failure]', report);

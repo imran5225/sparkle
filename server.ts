@@ -398,6 +398,17 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
+interface AttemptDiagnostic {
+  model: string;
+  ok: boolean;
+  status?: number;
+  ms: number;
+  error?: string;
+}
+
+let lastGeminiAttempts: AttemptDiagnostic[] = [];
+let primaryCooldownUntil = 0;
+
 async function generateJsonWithResilience<T>(
   ai: GoogleGenAI,
   params: {
@@ -409,58 +420,95 @@ async function generateJsonWithResilience<T>(
   }
 ): Promise<T> {
   const timeoutMs = params.timeoutMs ?? 12000;
-  const models = [PRIMARY_MODEL, FALLBACK_MODEL];
+  const primaryInCooldown = Date.now() < primaryCooldownUntil;
+  const plan: Array<{ model: string; thinkingLevel: ThinkingLevel; delayMs: number }> = primaryInCooldown
+    ? [
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 1200 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 2200 },
+      ]
+    : [
+        { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 1200 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 2200 },
+      ];
 
+  const attempts: AttemptDiagnostic[] = [];
   let lastError: unknown = null;
-  for (let mIdx = 0; mIdx < models.length; mIdx += 1) {
-    const model = models[mIdx];
-    const maxAttemptsForModel = model === PRIMARY_MODEL ? 1 : 2;
+  let primary429Error: unknown = null;
 
-    for (let attempt = 1; attempt <= maxAttemptsForModel; attempt += 1) {
-      if (attempt > 1) {
-        await sleep(400);
-      }
-      try {
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model,
-            contents: params.contents as Parameters<typeof ai.models.generateContent>[0]['contents'],
-            config: {
-              systemInstruction: params.systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: params.responseSchema,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            },
-          }),
-          timeoutMs,
-          model
-        );
+  for (const step of plan) {
+    if (step.delayMs > 0) {
+      await sleep(step.delayMs);
+    }
+    const t0 = Date.now();
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: step.model,
+          contents: params.contents as Parameters<typeof ai.models.generateContent>[0]['contents'],
+          config: {
+            systemInstruction: params.systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: params.responseSchema,
+            thinkingConfig: { thinkingLevel: step.thinkingLevel },
+          },
+        }),
+        timeoutMs,
+        step.model
+      );
 
-        const rawText = (response.text ?? '').trim();
-        if (!rawText) {
-          throw new Error('Model returned an empty response.');
-        }
-        const parsedJson = parseModelJson(rawText);
-        if (!params.validator(parsedJson)) {
-          throw new Error('Model returned JSON outside expected schema.');
-        }
-        return parsedJson as T;
-      } catch (err) {
-        lastError = err;
-        const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-        const isTimeout = msg.includes('timed out');
-        if (isTimeout || isTransientGeminiError(err)) {
-          // If primary model is busy/503/slow, fail over immediately to fallback model
-          if (model === PRIMARY_MODEL) {
-            break;
-          }
-          continue;
-        }
-        throw err;
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        throw new Error('Model returned an empty response.');
       }
+      const parsedJson = parseModelJson(rawText);
+      if (!params.validator(parsedJson)) {
+        throw new Error('Model returned JSON outside expected schema.');
+      }
+      if (step.model === PRIMARY_MODEL) {
+        primaryCooldownUntil = 0;
+      }
+      attempts.push({ model: step.model, ok: true, status: 200, ms: Date.now() - t0 });
+      lastGeminiAttempts = attempts;
+      return parsedJson as T;
+    } catch (err) {
+      lastError = err;
+      const errObj = (err && typeof err === 'object' ? err : {}) as { status?: number };
+      const msg = err instanceof Error ? err.message : String(err);
+      const lower = msg.toLowerCase();
+      const is429 = errObj.status === 429 || lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota');
+      if (
+        step.model === PRIMARY_MODEL &&
+        (is429 || errObj.status === 503 || lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand') || lower.includes('timed out'))
+      ) {
+        primaryCooldownUntil = Date.now() + 60_000;
+      }
+      if (step.model === PRIMARY_MODEL && is429) {
+        primary429Error = err;
+      }
+      attempts.push({
+        model: step.model,
+        ok: false,
+        status: typeof errObj.status === 'number' ? errObj.status : undefined,
+        ms: Date.now() - t0,
+        error: sanitizeErrorText(msg).slice(0, 160),
+      });
+      lastGeminiAttempts = attempts;
+
+      if (step.model === FALLBACK_MODEL && is429) {
+        break;
+      }
+
+      const isTimeout = lower.includes('timed out');
+      if (isTimeout || isTransientGeminiError(err)) {
+        continue;
+      }
+      throw err;
     }
   }
-  throw lastError;
+  throw primary429Error ?? lastError;
 }
 
 let lastGeminiDiagnostic: { status?: number; message: string; at: string } | null = null;
@@ -497,7 +545,7 @@ function mapGeminiError(err: unknown): { status: number; code: string; message: 
     return {
       status: 429,
       code: 'QUOTA_EXCEEDED',
-      message: 'API quota temporarily reached. Please try again shortly or explore the built-in sample labels.',
+      message: 'Gemini API free-tier rate limit or quota reached. Please wait 30–60 seconds to retry, or configure a billing-enabled API key in Settings > Secrets.',
       detail: combined,
     };
   }
@@ -576,6 +624,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     ok: true,
     hasGeminiKey: Boolean(resolveGeminiApiKey()),
     lastGeminiDiagnostic,
+    lastGeminiAttempts,
   });
 });
 
