@@ -1,6 +1,5 @@
 import React from 'react';
-import { AlertTriangle, LogOut, RotateCcw } from 'lucide-react';
-import { signOutUser } from '../firebase';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -23,20 +22,6 @@ export class ErrorBoundary extends React.Component<
     };
   }
 
-  private handleSignOutAndReset = async () => {
-    try {
-      await signOutUser();
-    } catch {
-      // ignore sign-out errors during recovery
-    }
-    try {
-      localStorage.removeItem('smartpack_history_v1');
-    } catch {
-      // ignore storage errors
-    }
-    window.location.reload();
-  };
-
   render() {
     if (this.state.hasError) {
       return (
@@ -48,27 +33,17 @@ export class ErrorBoundary extends React.Component<
             <h1 className="text-xl font-extrabold text-slate-900">Something went wrong</h1>
             <p className="text-sm text-slate-600 break-words">
               {this.state.message.startsWith('{')
-                ? 'A database permission or connection issue occurred. Please reload or sign out and sign back in.'
+                ? 'A database permission or connection issue occurred. Please sign out and sign back in.'
                 : this.state.message}
             </p>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
-              >
-                <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                Reload SmartPack
-              </button>
-              <button
-                type="button"
-                onClick={() => void this.handleSignOutAndReset()}
-                className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-bold inline-flex items-center justify-center gap-2"
-              >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
-                Sign out &amp; Reset
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center gap-2"
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              Reload SmartPack
+            </button>
           </div>
         </div>
       );

@@ -2,12 +2,15 @@ import { initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
   inMemoryPersistence,
   setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -19,6 +22,7 @@ import {
   getFirestore,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -35,11 +39,42 @@ import type {
   ScanResult,
 } from './types';
 
+console.log('[SmartPack Auth] Initializing Firebase app for project:', firebaseConfig.projectId, 'authDomain:', firebaseConfig.authDomain);
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+let persistencePromise: Promise<string> | null = null;
+
+export function ensureAuthPersistence(): Promise<string> {
+  if (!persistencePromise) {
+    persistencePromise = (async () => {
+      console.log('[SmartPack Auth] Configuring browserLocalPersistence...');
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+        console.log('[SmartPack Auth] Auth persistence set to browserLocalPersistence');
+        return 'local';
+      } catch (localErr) {
+        console.warn('[SmartPack Auth] browserLocalPersistence unavailable, falling back to browserSessionPersistence:', localErr);
+        try {
+          await setPersistence(auth, browserSessionPersistence);
+          console.log('[SmartPack Auth] Auth persistence set to browserSessionPersistence');
+          return 'session';
+        } catch (sessionErr) {
+          console.warn('[SmartPack Auth] browserSessionPersistence unavailable, falling back to inMemoryPersistence:', sessionErr);
+          await setPersistence(auth, inMemoryPersistence);
+          console.log('[SmartPack Auth] Auth persistence set to inMemoryPersistence');
+          return 'memory';
+        }
+      }
+    })();
+  }
+  return persistencePromise;
+}
+
+void ensureAuthPersistence();
 
 export enum OperationType {
   CREATE = 'create',
@@ -104,55 +139,45 @@ async function testConnection() {
 }
 void testConnection();
 
-const VALID_PROFILE_SET = new Set<HealthProfileOption>([
-  'Diabetic',
-  'High BP',
-  'Nut allergy',
-  'Lactose intolerant',
-  'Vegan',
-  'Vegetarian',
-  'Gluten-free',
-  'None',
-]);
-
-export function normalizeHealthProfiles(profiles: unknown): HealthProfileOption[] {
-  if (!Array.isArray(profiles)) return ['None'];
-  const unique: HealthProfileOption[] = [];
-  for (const item of profiles) {
-    if (
-      typeof item === 'string' &&
-      VALID_PROFILE_SET.has(item as HealthProfileOption) &&
-      !unique.includes(item as HealthProfileOption)
-    ) {
-      unique.push(item as HealthProfileOption);
-    }
-  }
-  const filtered = unique.filter((p) => p !== 'None');
-  if (filtered.length > 0) return filtered.slice(0, 8);
-  return ['None'];
+export async function signInWithEmail(email: string, password: string) {
+  console.log('[SmartPack Auth] Starting email/password sign-in for:', email);
+  await ensureAuthPersistence();
+  const credential = await signInWithEmailAndPassword(auth, email, password);
+  console.log('[SmartPack Auth] Email/password sign-in succeeded. UID:', credential.user.uid);
+  return credential;
 }
 
-export function normalizeAppLanguage(language: unknown): AppLanguage {
-  return language === 'Tamil' || language === 'Hindi' || language === 'English'
-    ? language
-    : 'English';
+export async function signUpWithEmail(email: string, password: string, displayName?: string) {
+  console.log('[SmartPack Auth] Starting email/password sign-up for:', email);
+  await ensureAuthPersistence();
+  const credential = await createUserWithEmailAndPassword(auth, email, password);
+  const trimmedName = displayName?.trim();
+  if (trimmedName) {
+    console.log('[SmartPack Auth] Setting displayName for new user:', credential.user.uid);
+    try {
+      await updateProfile(credential.user, { displayName: trimmedName.slice(0, 120) });
+      await credential.user.reload();
+      await credential.user.getIdToken(true);
+    } catch (profileErr) {
+      console.warn('[SmartPack Auth] Could not set displayName on profile:', profileErr);
+    }
+  }
+  console.log('[SmartPack Auth] Email/password sign-up succeeded. UID:', credential.user.uid);
+  return credential;
 }
 
 export async function signInWithGoogle() {
-  try {
-    await setPersistence(auth, browserLocalPersistence);
-  } catch {
-    try {
-      await setPersistence(auth, browserSessionPersistence);
-    } catch {
-      await setPersistence(auth, inMemoryPersistence).catch(() => undefined);
-    }
-  }
-  return signInWithPopup(auth, googleProvider);
+  console.log('[SmartPack Auth] Starting Google popup sign-in. Origin:', window.location.origin);
+  await ensureAuthPersistence();
+  const credential = await signInWithPopup(auth, googleProvider);
+  console.log('[SmartPack Auth] Google sign-in succeeded. UID:', credential.user.uid);
+  return credential;
 }
 
 export async function signOutUser() {
-  return signOut(auth);
+  console.log('[SmartPack Auth] Calling Firebase signOut for UID:', auth.currentUser?.uid ?? 'none');
+  await signOut(auth);
+  console.log('[SmartPack Auth] Firebase signOut succeeded');
 }
 
 export async function syncUserPreferences(
@@ -161,15 +186,14 @@ export async function syncUserPreferences(
   language: AppLanguage
 ): Promise<void> {
   const path = `users/${user.uid}`;
-  const validProfiles = normalizeHealthProfiles(profiles);
-  const validLanguage = normalizeAppLanguage(language);
+  const validProfiles = (profiles.length > 0 ? profiles : ['None']).slice(0, 8);
   try {
     await setDoc(doc(db, 'users', user.uid), {
       uid: user.uid,
       displayName: (user.displayName || '').slice(0, 120),
       photoURL: (user.photoURL || '').slice(0, 500),
       profiles: validProfiles,
-      language: validLanguage,
+      language,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -307,14 +331,11 @@ export async function saveScanWithDailyTracking(
 ): Promise<void> {
   const safeId = scanId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || `scan-${Date.now()}`;
   const scanPath = `users/${userId}/scans/${safeId}`;
-  const productName = (result.product_name || '').trim().slice(0, 200) || 'Packaged Food Label';
-  const validVerdict =
-    result.verdict === 'Safe' || result.verdict === 'Avoid' ? result.verdict : 'Caution';
+  const productName = (result.product_name || 'Packaged Food Label').slice(0, 200);
   const clampedScore = Math.max(0, Math.min(100, Math.round(result.health_score || 0)));
   const clampedSugar = Math.max(0, Math.min(1000, Number(sugarPerServingG) || 0));
   const clampedSodium = Math.max(0, Math.min(50000, Number(sodiumPerServingMg) || 0));
-  const validProfiles = normalizeHealthProfiles(profiles);
-  const validLanguage = normalizeAppLanguage(language);
+  const validProfiles = (profiles.length > 0 ? profiles : ['None']).slice(0, 8);
 
   const scanRef = doc(db, 'users', userId, 'scans', safeId);
   const dailyRef = doc(db, 'users', userId, 'dailyTracking', dateKey);
@@ -334,12 +355,12 @@ export async function saveScanWithDailyTracking(
       tx.set(scanRef, {
         userId,
         productName,
-        verdict: validVerdict,
+        verdict: result.verdict,
         healthScore: clampedScore,
         sugarPerServingG: clampedSugar,
         sodiumPerServingMg: clampedSodium,
         profiles: validProfiles,
-        language: validLanguage,
+        language,
         result: sanitizeForFirestore(result),
         createdAt: serverTimestamp(),
       });
@@ -364,32 +385,31 @@ export function subscribeUserScans(
   onError?: (err: Error) => void
 ): () => void {
   const path = `users/${userId}/scans`;
-  // Single-field equality filter avoids requiring a manual composite index for (userId, createdAt)
-  // while still satisfying the security rule check `resource.data.userId == request.auth.uid`.
   const q = query(
     collection(db, 'users', userId, 'scans'),
     where('userId', '==', userId),
-    limit(200)
+    orderBy('createdAt', 'desc'),
+    limit(30)
   );
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const items: HistoryItem[] = snapshot.docs
-        .map((d) => {
-          const data = d.data();
-          const ts = data.createdAt as Timestamp | undefined;
-          const millis = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
-          return {
-            id: d.id,
-            timestamp: millis,
-            result: data.result as ScanResult,
-            profiles: normalizeHealthProfiles(data.profiles),
-            language: normalizeAppLanguage(data.language),
-          };
-        })
-        .sort((a, b) => b.timestamp - a.timestamp)
-        .slice(0, 30);
+      const items: HistoryItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const ts = data.createdAt as Timestamp | undefined;
+        const millis = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
+        return {
+          id: d.id,
+          timestamp: millis,
+          result: data.result as ScanResult,
+          profiles: Array.isArray(data.profiles) ? (data.profiles as HealthProfileOption[]) : ['None'],
+          language:
+            data.language === 'Tamil' || data.language === 'Hindi' || data.language === 'English'
+              ? data.language
+              : 'English',
+        };
+      });
       onData(items);
     },
     (error) => {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Award, CheckCircle2, Scale, Sparkles } from 'lucide-react';
 import type { AppLanguage, HealthProfileOption, HistoryItem, ScanResult } from '../types';
 import { SAMPLE_LABELS } from '../data/samples';
@@ -37,6 +37,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [slotImage, setSlotImage] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState<{ code: string; message: string } | null>(null);
+  const isScanningRef = useRef(false);
 
   const allChoices = useMemo(() => {
     const sampleItems = SAMPLE_LABELS.map((s) => ({
@@ -55,8 +56,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const handleScanIntoSlot = async (imgData: string | null) => {
     setSlotImage(imgData);
     setScanError(null);
-    if (!imgData || !scanningSlot) return;
+    if (!imgData || !scanningSlot || isScanningRef.current) return;
 
+    isScanningRef.current = true;
     setIsScanning(true);
     try {
       const res = await fetch('/api/scan-label', {
@@ -101,6 +103,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         message: 'Could not reach analyzer. You can pick from saved or sample labels instead.',
       });
     } finally {
+      isScanningRef.current = false;
       setIsScanning(false);
     }
   };
@@ -250,8 +253,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
             isScanning={isScanning}
             error={scanError}
             onRetry={() => {
-              setSlotImage(null);
-              setScanError(null);
+              if (slotImage) void handleScanIntoSlot(slotImage);
+              else setScanError(null);
             }}
             onUseSamples={() => setScanningSlot(null)}
             compact

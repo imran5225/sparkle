@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -45,6 +45,7 @@ export const PersonalAlternativesPanel: React.FC<PersonalAlternativesPanelProps>
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [aiResponse, setAiResponse] = useState<PersonalAlternativesResponse | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const isRequestingRef = useRef(false);
 
   useEffect(() => {
     setAiResponse(null);
@@ -58,7 +59,8 @@ export const PersonalAlternativesPanel: React.FC<PersonalAlternativesPanelProps>
   }, []);
 
   const fetchPersonalSwaps = async (customPref?: string) => {
-    if (isLoading) return;
+    if (isLoading || isRequestingRef.current) return;
+    isRequestingRef.current = true;
     const activePref = (customPref !== undefined ? customPref : preference).trim();
     setIsLoading(true);
     setErrorMsg(null);
@@ -129,6 +131,7 @@ export const PersonalAlternativesPanel: React.FC<PersonalAlternativesPanelProps>
       void runPersonalAiDiagnostic({ originalError: err });
       setErrorMsg('Could not reach the Personal AI service. Please check your connection and try again.');
     } finally {
+      isRequestingRef.current = false;
       setIsLoading(false);
     }
   };

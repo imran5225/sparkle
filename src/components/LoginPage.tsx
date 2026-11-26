@@ -1,17 +1,24 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Eye,
+  EyeOff,
+  Loader2,
   ScanLine,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { signInWithGoogle } from '../firebase';
+import { signInWithEmail, signInWithGoogle, signUpWithEmail } from '../firebase';
 
 interface LoginPageProps {
   onContinueGuest: () => void;
 }
+
+type AuthMode = 'login' | 'signup';
+type LoadingAction = 'email' | 'google' | null;
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const GoogleLogo: React.FC = () => (
   <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -34,62 +41,168 @@ const GoogleLogo: React.FC = () => (
   </svg>
 );
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+function getFirebaseAuthErrorDetails(err: unknown, context: AuthMode | 'google'): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : '';
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message: unknown }).message)
+      : '';
 
-  const handleGoogleSignIn = async () => {
-    if (isLoading) return;
-    setIsLoading(true);
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/invalid-login-credentials':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Double-check your details or switch to Sign Up to create an account.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Switch to Sign In to log in.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using a different sign-in method. Try signing in with email/password.';
+    case 'auth/invalid-email':
+      return 'That email address is not valid. Please enter a valid email (e.g., name@example.com).';
+    case 'auth/weak-password':
+      return 'Password is too weak. Please choose a password with at least 6 characters.';
+    case 'auth/missing-password':
+      return 'Please enter your password.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Please contact support or use another account.';
+    case 'auth/operation-not-allowed':
+      return context === 'google'
+        ? 'Google Sign-In is not enabled in Firebase Console (Authentication → Sign-in method → Google).'
+        : 'Email/Password sign-in is not enabled in Firebase Console (Authentication → Sign-in method → Email/Password).';
+    case 'auth/unauthorized-domain':
+      return `Domain "${window.location.hostname}" is not authorized in Firebase Console (Authentication → Settings → Authorized domains).`;
+    case 'auth/invalid-api-key':
+    case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+      return 'Firebase API key in firebase-applet-config.json is invalid or restricted.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Sign-in popup was closed before completing. Click "Continue with Google" to try again.';
+    case 'auth/popup-blocked':
+      return 'Your browser blocked the sign-in popup. Allow popups for this site or sign in with email and password above.';
+    case 'auth/too-many-requests':
+      return 'Too many failed attempts. Please wait a minute and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error while reaching Firebase Authentication. Check your internet connection and retry.';
+    default:
+      return code
+        ? `Authentication failed (${code}): ${rawMessage || 'Please try again.'}`
+        : rawMessage || 'Unable to complete authentication right now. Please try again.';
+  }
+}
+
+export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loadingAction, setLoadingAction] = useState<LoadingAction>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    fullName?: string;
+    email?: string;
+    password?: string;
+  }>({});
+
+  const isSubmittingRef = useRef(false);
+  const isLoading = loadingAction !== null;
+
+  const switchMode = (nextMode: AuthMode) => {
+    if (isLoading || isSubmittingRef.current) return;
+    console.log('[SmartPack Auth] Switching auth mode to:', nextMode);
+    setMode(nextMode);
     setErrorMsg(null);
+    setFieldErrors({});
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isLoading || isSubmittingRef.current) return;
+
+    const trimmedEmail = email.trim();
+    const trimmedName = fullName.trim();
+    console.log('[SmartPack Auth] Email form submitted. Mode:', mode, 'Email:', trimmedEmail || '(empty)');
+
+    setErrorMsg(null);
+    const nextFieldErrors: { fullName?: string; email?: string; password?: string } = {};
+
+    if (mode === 'signup' && !trimmedName) {
+      nextFieldErrors.fullName = 'Please enter your name.';
+    }
+    if (!trimmedEmail) {
+      nextFieldErrors.email = 'Please enter your email address.';
+    } else if (!EMAIL_REGEX.test(trimmedEmail)) {
+      nextFieldErrors.email = 'Please enter a valid email address (e.g., name@example.com).';
+    }
+    if (!password) {
+      nextFieldErrors.password = 'Please enter your password.';
+    } else if (mode === 'signup' && password.length < 6) {
+      nextFieldErrors.password = 'Password must be at least 6 characters.';
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      console.warn('[SmartPack Auth] Validation failed:', nextFieldErrors);
+      setFieldErrors(nextFieldErrors);
+      setErrorMsg(
+        nextFieldErrors.email ||
+          nextFieldErrors.password ||
+          nextFieldErrors.fullName ||
+          'Please check the highlighted fields.'
+      );
+      return;
+    }
+
+    setFieldErrors({});
+    isSubmittingRef.current = true;
+    setLoadingAction('email');
+    console.log('[SmartPack Auth] Validation passed. Sending request to Firebase Auth...');
+
     try {
-      const credential = await signInWithGoogle();
-      if (credential.user && !credential.user.emailVerified) {
-        setErrorMsg(
-          'Your Google account email is not verified. Cloud sync requires a verified email, or you can continue as a guest.'
-        );
+      if (mode === 'signup') {
+        await signUpWithEmail(trimmedEmail, password, trimmedName);
+      } else {
+        await signInWithEmail(trimmedEmail, password);
       }
+      console.log('[SmartPack Auth] Firebase Auth request succeeded; waiting for session redirect.');
     } catch (err: unknown) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code: unknown }).code)
-          : '';
-      console.error('[SmartPack Auth Error]', code || 'unknown', err);
-      const host = typeof window !== 'undefined' ? window.location.hostname : '';
-
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setErrorMsg('Sign-in popup was closed before completing. Click below to try again.');
-      } else if (code === 'auth/popup-blocked') {
-        setErrorMsg(
-          'Your browser blocked the sign-in popup. Please allow popups for this site and try again, or continue as a guest.'
-        );
-      } else if (code === 'auth/unauthorized-domain') {
-        setErrorMsg(
-          `This domain (${host || 'current host'}) is not in Firebase Authorized Domains. Add it in Firebase Console → Authentication → Settings → Authorized domains, or continue as a guest.`
-        );
-      } else if (code === 'auth/operation-not-allowed') {
-        setErrorMsg(
-          'Google Sign-In is disabled in Firebase Authentication settings. Enable the Google provider in Firebase Console, or continue as a guest.'
-        );
-      } else if (code === 'auth/network-request-failed') {
-        setErrorMsg(
-          'Network error reaching Google sign-in servers. Check your internet connection and try again.'
-        );
-      } else if (code === 'auth/too-many-requests') {
-        setErrorMsg('Too many sign-in attempts. Please wait a minute and try again.');
-      } else if (code === 'auth/user-disabled') {
-        setErrorMsg('This account has been disabled in Firebase Authentication.');
-      } else if (code === 'auth/web-storage-unsupported') {
-        setErrorMsg(
-          'Browser storage/cookies are blocked, preventing Google Sign-In. Enable third-party cookies or continue as a guest.'
-        );
-      } else {
-        setErrorMsg(
-          `Unable to complete Google Sign-In${code ? ` (${code})` : ''}. You can retry or continue as a guest.`
-        );
-      }
+          : 'unknown';
+      console.error('[SmartPack Auth] Email auth error:', code, err);
+      setErrorMsg(getFirebaseAuthErrorDetails(err, mode));
     } finally {
-      setIsLoading(false);
+      isSubmittingRef.current = false;
+      setLoadingAction(null);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (isLoading || isSubmittingRef.current) return;
+    console.log('[SmartPack Auth] Google Sign-In button clicked');
+    isSubmittingRef.current = true;
+    setLoadingAction('google');
+    setErrorMsg(null);
+    setFieldErrors({});
+    try {
+      await signInWithGoogle();
+      console.log('[SmartPack Auth] Google Sign-In completed; waiting for session redirect.');
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : 'unknown';
+      console.error('[SmartPack Auth] Google Sign-In error:', code, err);
+      setErrorMsg(getFirebaseAuthErrorDetails(err, 'google'));
+    } finally {
+      isSubmittingRef.current = false;
+      setLoadingAction(null);
     }
   };
 
@@ -109,7 +222,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
             </h1>
 
             <p className="text-base text-slate-600 leading-relaxed">
-              Sign in with Google to save your personal health profile, sync your daily sugar and sodium tracker, and inspect packaged food claims anywhere.
+              Sign in to save your personal health profile, sync your daily sugar and sodium tracker, and inspect packaged food claims anywhere.
             </p>
           </div>
 
@@ -138,13 +251,53 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
           </div>
         </section>
 
-        {/* Right: Google Sign-In Card */}
-        <section className="lg:col-span-5 rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-center gap-6 shadow-xs">
+        {/* Right: Sign In / Sign Up Card */}
+        <section className="lg:col-span-5 rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-center gap-5 shadow-xs">
           <div className="space-y-2 text-center lg:text-left">
-            <h2 className="text-2xl font-extrabold text-slate-900">Welcome back</h2>
+            <h2 className="text-2xl font-extrabold text-slate-900">
+              {mode === 'login' ? 'Welcome back' : 'Create your account'}
+            </h2>
             <p className="text-sm text-slate-600">
-              Sign in securely with your Google account to get started.
+              {mode === 'login'
+                ? 'Sign in with your email or Google account to get started.'
+                : 'Sign up to sync your health profile and scan history.'}
             </p>
+          </div>
+
+          {/* Mode Toggle */}
+          <div
+            role="tablist"
+            aria-label="Authentication mode"
+            className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 border border-slate-200"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'login'}
+              disabled={isLoading}
+              onClick={() => switchMode('login')}
+              className={`min-h-[40px] rounded-lg text-sm font-bold transition-colors ${
+                mode === 'login'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-950'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'signup'}
+              disabled={isLoading}
+              onClick={() => switchMode('signup')}
+              className={`min-h-[40px] rounded-lg text-sm font-bold transition-colors ${
+                mode === 'signup'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-950'
+              }`}
+            >
+              Sign Up
+            </button>
           </div>
 
           {errorMsg && (
@@ -157,18 +310,118 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
             </div>
           )}
 
-          <div className="space-y-3">
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={() => void handleGoogleSignIn()}
-              className="w-full min-h-[52px] px-5 rounded-2xl border border-slate-300 bg-white hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 text-slate-900 font-bold text-base flex items-center justify-center gap-3 transition-all shadow-xs"
-            >
-              <GoogleLogo />
-              <span>{isLoading ? 'Signing in...' : 'Continue with Google'}</span>
-            </button>
+          {/* Email / Password Form */}
+          <form onSubmit={(e) => void handleEmailSubmit(e)} noValidate className="space-y-3">
+            {mode === 'signup' && (
+              <div className="space-y-1">
+                <label htmlFor="auth-name" className="block text-xs font-bold text-slate-700">
+                  Full name
+                </label>
+                <input
+                  id="auth-name"
+                  type="text"
+                  autoComplete="name"
+                  disabled={isLoading}
+                  value={fullName}
+                  onChange={(e) => {
+                    setFullName(e.target.value);
+                    if (fieldErrors.fullName) setFieldErrors((p) => ({ ...p, fullName: undefined }));
+                  }}
+                  placeholder="Alex Rivera"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                    fieldErrors.fullName ? 'border-rose-400' : 'border-slate-300'
+                  }`}
+                />
+                {fieldErrors.fullName && (
+                  <p className="text-xs font-medium text-rose-600">{fieldErrors.fullName}</p>
+                )}
+              </div>
+            )}
 
-            <div className="relative py-2 flex items-center">
+            <div className="space-y-1">
+              <label htmlFor="auth-email" className="block text-xs font-bold text-slate-700">
+                Email address
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                disabled={isLoading}
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined }));
+                }}
+                placeholder="you@example.com"
+                className={`w-full min-h-[44px] px-3.5 rounded-xl border bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                  fieldErrors.email ? 'border-rose-400' : 'border-slate-300'
+                }`}
+              />
+              {fieldErrors.email && (
+                <p className="text-xs font-medium text-rose-600">{fieldErrors.email}</p>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="auth-password" className="block text-xs font-bold text-slate-700">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  disabled={isLoading}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined }));
+                  }}
+                  placeholder={mode === 'signup' ? 'At least 6 characters' : 'Enter your password'}
+                  className={`w-full min-h-[44px] pl-3.5 pr-11 rounded-xl border bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                    fieldErrors.password ? 'border-rose-400' : 'border-slate-300'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              {fieldErrors.password && (
+                <p className="text-xs font-medium text-rose-600">{fieldErrors.password}</p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full min-h-[48px] px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-60 text-white font-bold text-base flex items-center justify-center gap-2 transition-all shadow-xs"
+            >
+              {loadingAction === 'email' && (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              )}
+              <span>
+                {loadingAction === 'email'
+                  ? mode === 'signup'
+                    ? 'Creating account...'
+                    : 'Signing in...'
+                  : mode === 'signup'
+                  ? 'Create Account'
+                  : 'Sign In'}
+              </span>
+            </button>
+          </form>
+
+          <div className="space-y-3">
+            <div className="relative py-1 flex items-center">
               <div className="flex-grow border-t border-slate-200" />
               <span className="shrink-0 mx-3 text-xs font-semibold text-slate-400">or</span>
               <div className="flex-grow border-t border-slate-200" />
@@ -176,8 +429,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
 
             <button
               type="button"
-              onClick={onContinueGuest}
-              className="w-full min-h-[48px] px-5 rounded-2xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/70 text-emerald-900 font-bold text-sm transition-colors"
+              disabled={isLoading}
+              onClick={() => void handleGoogleSignIn()}
+              className="w-full min-h-[50px] px-5 rounded-2xl border border-slate-300 bg-white hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 text-slate-900 font-bold text-sm flex items-center justify-center gap-3 transition-all shadow-xs"
+            >
+              {loadingAction === 'google' ? (
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-600" aria-hidden="true" />
+              ) : (
+                <GoogleLogo />
+              )}
+              <span>
+                {loadingAction === 'google' ? 'Signing in with Google...' : 'Continue with Google'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => {
+                console.log('[SmartPack Auth] Continuing in guest mode (local only)');
+                onContinueGuest();
+              }}
+              className="w-full min-h-[46px] px-5 rounded-2xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/70 disabled:opacity-60 text-emerald-900 font-bold text-sm transition-colors"
             >
               Continue as Guest (Local Only)
             </button>
@@ -186,7 +459,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
           <div className="pt-2 border-t border-slate-100 space-y-2 text-xs text-slate-500">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-              <span>One-tap sign in powered by Google & Firebase Auth</span>
+              <span>Secure authentication powered by Firebase Auth</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />

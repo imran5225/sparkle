@@ -154,10 +154,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       ) : (
         <div className="hc-surface rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden">
           {history.map((item) => {
+            const reportAssessment = item.healthReport?.overall_assessment.assessment;
             const badgeStyle =
-              item.result.verdict === 'Safe'
+              reportAssessment === 'Good everyday option' || (!reportAssessment && item.result.verdict === 'Safe')
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : item.result.verdict === 'Caution'
+                : reportAssessment === 'Better consumed occasionally' || (!reportAssessment && item.result.verdict === 'Caution')
                 ? 'bg-amber-50 text-amber-800 border-amber-200'
                 : 'bg-rose-50 text-rose-800 border-rose-200';
 
@@ -173,12 +174,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-slate-900 truncate">
-                      {item.result.product_name || 'Packaged Food Label'}
+                      {item.healthReport?.overall_assessment.product_name ||
+                        item.result.product_name ||
+                        'Packaged Food Label'}
                     </span>
                     <span
                       className={`text-xs font-bold px-2 py-0.5 rounded-md border ${badgeStyle}`}
                     >
-                      {item.result.verdict}
+                      {reportAssessment || item.result.verdict}
                     </span>
                   </div>
                   <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
@@ -196,12 +199,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <div className="text-right">
-                    <div className="text-lg font-extrabold font-mono-num text-slate-900">
-                      {item.result.health_score}
+                  {!item.healthReport && (
+                    <div className="text-right">
+                      <div className="text-lg font-extrabold font-mono-num text-slate-900">
+                        {item.result.health_score}
+                      </div>
+                      <div className="text-[10px] text-slate-500">/100</div>
                     </div>
-                    <div className="text-[10px] text-slate-500">/100</div>
-                  </div>
+                  )}
                   <ChevronRight className="w-4 h-4 text-slate-400" aria-hidden="true" />
                 </div>
               </button>
