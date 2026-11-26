@@ -1,7 +1,9 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
+  setPersistence,
   signInWithPopup,
   signOut,
   type User,
@@ -15,7 +17,6 @@ import {
   getFirestore,
   limit,
   onSnapshot,
-  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -32,10 +33,29 @@ import type {
   ScanResult,
 } from './types';
 
+const VALID_PROFILES = new Set<HealthProfileOption>([
+  'Diabetic',
+  'High BP',
+  'Nut allergy',
+  'Lactose intolerant',
+  'Vegan',
+  'Vegetarian',
+  'Gluten-free',
+  'None',
+]);
+
+function sanitizeProfiles(profiles: HealthProfileOption[]): HealthProfileOption[] {
+  const filtered = profiles.filter((p) => VALID_PROFILES.has(p)).slice(0, 8);
+  return filtered.length > 0 ? filtered : ['None'];
+}
+
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+auth.useDeviceLanguage();
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
@@ -102,6 +122,11 @@ async function testConnection() {
 void testConnection();
 
 export async function signInWithGoogle() {
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    // Fallback to Firebase Auth default persistence if browser storage is restricted
+  }
   return signInWithPopup(auth, googleProvider);
 }
 
@@ -115,7 +140,7 @@ export async function syncUserPreferences(
   language: AppLanguage
 ): Promise<void> {
   const path = `users/${user.uid}`;
-  const validProfiles = (profiles.length > 0 ? profiles : ['None']).slice(0, 8);
+  const validProfiles = sanitizeProfiles(profiles);
   try {
     await setDoc(doc(db, 'users', user.uid), {
       uid: user.uid,
@@ -264,7 +289,7 @@ export async function saveScanWithDailyTracking(
   const clampedScore = Math.max(0, Math.min(100, Math.round(result.health_score || 0)));
   const clampedSugar = Math.max(0, Math.min(1000, Number(sugarPerServingG) || 0));
   const clampedSodium = Math.max(0, Math.min(50000, Number(sodiumPerServingMg) || 0));
-  const validProfiles = (profiles.length > 0 ? profiles : ['None']).slice(0, 8);
+  const validProfiles = sanitizeProfiles(profiles);
 
   const scanRef = doc(db, 'users', userId, 'scans', safeId);
   const dailyRef = doc(db, 'users', userId, 'dailyTracking', dateKey);
@@ -317,28 +342,32 @@ export function subscribeUserScans(
   const q = query(
     collection(db, 'users', userId, 'scans'),
     where('userId', '==', userId),
-    orderBy('createdAt', 'desc'),
-    limit(30)
+    limit(50)
   );
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const items: HistoryItem[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        const ts = data.createdAt as Timestamp | undefined;
-        const millis = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
-        return {
-          id: d.id,
-          timestamp: millis,
-          result: data.result as ScanResult,
-          profiles: Array.isArray(data.profiles) ? (data.profiles as HealthProfileOption[]) : ['None'],
-          language:
-            data.language === 'Tamil' || data.language === 'Hindi' || data.language === 'English'
-              ? data.language
-              : 'English',
-        };
-      });
+      const items: HistoryItem[] = snapshot.docs
+        .map((d) => {
+          const data = d.data();
+          const ts = data.createdAt as Timestamp | undefined;
+          const millis = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
+          return {
+            id: d.id,
+            timestamp: millis,
+            result: data.result as ScanResult,
+            profiles: Array.isArray(data.profiles)
+              ? sanitizeProfiles(data.profiles as HealthProfileOption[])
+              : (['None'] as HealthProfileOption[]),
+            language:
+              data.language === 'Tamil' || data.language === 'Hindi' || data.language === 'English'
+                ? data.language
+                : 'English',
+          };
+        })
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, 30);
       onData(items);
     },
     (error) => {
