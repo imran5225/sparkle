@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { onIdTokenChanged, type User } from 'firebase/auth';
+import React, { useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
-  AlertCircle,
   Camera,
   Check,
   Contrast,
@@ -14,19 +13,13 @@ import {
   Scale,
   ScanLine,
   Sparkles,
-  X,
 } from 'lucide-react';
 import type {
   ActiveTab,
   AppLanguage,
   DailyTrackingData,
-  FoodHealthReport,
   HealthProfileOption,
   HistoryItem,
-  OcrExtractionResult,
-  OcrLanguageCode,
-  OcrPreprocessOptions,
-  OcrStructuredSections,
   ScanResult,
 } from './types';
 import { LANGUAGES, PROFILE_LABELS, PROFILE_OPTIONS, UI_COPY } from './i18n';
@@ -43,156 +36,77 @@ import {
   subscribeUserScans,
   syncUserPreferences,
 } from './firebase';
-import { compressImageFile, getEstimatedServingNutrition } from './utils/nutrition';
-import { runFoodLabelOcr, terminateOcrWorker, type OcrProgressUpdate } from './utils/ocrService';
-import {
-  buildOfflineFoodHealthReport,
-  foodHealthReportToScanResult,
-} from './utils/foodHealthBuilder';
+import { getEstimatedServingNutrition } from './utils/nutrition';
 import { parseSafeJson, runScanEndpointDiagnostic } from './api-diagnostic';
 import { LoginPage } from './components/LoginPage';
 import { ScannerBox } from './components/ScannerBox';
-import { OcrResultView } from './components/OcrResultView';
-import { FoodHealthReportView } from './components/FoodHealthReportView';
 import { ScanResultView } from './components/ScanResultView';
 import { LieDetectorView } from './components/LieDetectorView';
 import { CompareView } from './components/CompareView';
 import { HistoryView } from './components/HistoryView';
 
-const GUEST_PROFILES_KEY = 'smartpack_guest_profiles_v1';
-const GUEST_HISTORY_KEY = 'smartpack_guest_history_v1';
-const GUEST_LANG_KEY = 'smartpack_guest_language_v1';
-
-function readGuestLanguage(): AppLanguage {
-  const saved = localStorage.getItem(GUEST_LANG_KEY);
-  return saved === 'Tamil' || saved === 'Hindi' || saved === 'English' ? saved : 'English';
-}
-
-function readGuestProfiles(): HealthProfileOption[] {
-  try {
-    const raw = localStorage.getItem(GUEST_PROFILES_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return ['None'];
-}
-
-function readGuestHistory(): HistoryItem[] {
-  try {
-    const raw = localStorage.getItem(GUEST_HISTORY_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return [];
-}
+const STORAGE_PROFILES_KEY = 'smartpack_profiles_v1';
+const STORAGE_HISTORY_KEY = 'smartpack_history_v1';
+const STORAGE_LANG_KEY = 'smartpack_language_v1';
 
 export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [guestMode, setGuestMode] = useState(false);
-  const [isSigningOut, setIsSigningOut] = useState(false);
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [asyncError, setAsyncError] = useState<Error | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
-  const [language, setLanguage] = useState<AppLanguage>(readGuestLanguage);
-  const [profiles, setProfiles] = useState<HealthProfileOption[]>(readGuestProfiles);
+  const [language, setLanguage] = useState<AppLanguage>(() => {
+    const saved = localStorage.getItem(STORAGE_LANG_KEY);
+    return saved === 'Tamil' || saved === 'Hindi' || saved === 'English' ? saved : 'English';
+  });
+  const [profiles, setProfiles] = useState<HealthProfileOption[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_PROFILES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return ['None'];
+  });
   const [highContrast, setHighContrast] = useState(false);
 
-  const [history, setHistory] = useState<HistoryItem[]>(readGuestHistory);
+  const [history, setHistory] = useState<HistoryItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
 
-  // Scan tab state (Stage 1: OCR, Stage 2: Gemini Food Health Interpretation)
+  // Scan tab state
   const [scanImage, setScanImage] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState<{ code: string; message: string } | null>(null);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
-  const [foodHealthReport, setFoodHealthReport] = useState<FoodHealthReport | null>(null);
-  const [isSampleResult, setIsSampleResult] = useState(false);
   const [showSamplePicker, setShowSamplePicker] = useState(false);
-  const [showExtractedText, setShowExtractedText] = useState(false);
-
-  const [ocrLanguage, setOcrLanguage] = useState<OcrLanguageCode>('eng');
-  const [ocrPreprocessOptions, setOcrPreprocessOptions] = useState<OcrPreprocessOptions>({
-    crop: null,
-    rotationDeg: 0,
-    autoRotate: true,
-    mode: 'auto',
-  });
-  const [isOcrRunning, setIsOcrRunning] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState<OcrProgressUpdate | null>(null);
-  const [ocrError, setOcrError] = useState<string | null>(null);
-  const [ocrResult, setOcrResult] = useState<OcrExtractionResult | null>(null);
-  const [ocrEditedText, setOcrEditedText] = useState('');
-
-  const isScanningRef = useRef(false);
-  const isOcrRunningRef = useRef(false);
-  const ocrAbortControllerRef = useRef<AbortController | null>(null);
-  const lastAnalyzedSignatureRef = useRef<string | null>(null);
-  const scanSavedForCurrentImageRef = useRef(false);
-  const prevUidRef = useRef<string | null>(null);
 
   // Compare initial pair
   const [compareLeft, setCompareLeft] = useState<ScanResult | null>(null);
   const [dailyTracking, setDailyTracking] = useState<DailyTrackingData | null>(null);
-
-  useEffect(() => {
-    return () => {
-      ocrAbortControllerRef.current?.abort();
-      void terminateOcrWorker();
-    };
-  }, []);
 
   if (asyncError) {
     throw asyncError;
   }
 
   useEffect(() => {
-    console.log('[SmartPack Auth] Subscribing to onIdTokenChanged...');
-    const unsub = onIdTokenChanged(auth, (firebaseUser) => {
-      const nextUid = firebaseUser?.uid ?? null;
-      const prevUid = prevUidRef.current;
-      prevUidRef.current = nextUid;
-
-      console.log(
-        '[SmartPack Auth] Auth state updated:',
-        firebaseUser
-          ? {
-              uid: firebaseUser.uid,
-              displayName: firebaseUser.displayName,
-              email: firebaseUser.email,
-              emailVerified: firebaseUser.emailVerified,
-            }
-          : 'null (unauthenticated)'
-      );
-
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
-      if (firebaseUser) {
-        setGuestMode(false);
-        setAuthNotice(null);
-        setAsyncError(null);
-        if (prevUid !== nextUid) {
-          setHistory([]);
-          setScanResult(null);
-          setFoodHealthReport(null);
-          setIsSampleResult(false);
-          setActiveTab('home');
-        }
-      } else {
+      if (!firebaseUser) {
         setDailyTracking(null);
-        if (prevUid !== null) {
-          // Clear authenticated user's cloud history when signing out, restore isolated guest data
-          setHistory(readGuestHistory());
-          setProfiles(readGuestProfiles());
-          setLanguage(readGuestLanguage());
-        }
       }
       setAuthReady(true);
     });
@@ -200,36 +114,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (!user && !guestMode) {
-      if (window.location.pathname !== '/login') {
-        console.log('[SmartPack Auth] Redirecting unauthenticated user to /login');
-        window.history.replaceState(null, '', '/login');
-      }
-    } else if (window.location.pathname === '/login') {
-      console.log('[SmartPack Auth] Redirecting authenticated user to main screen (/)');
-      window.history.replaceState(null, '', '/');
-    }
-  }, [authReady, user, guestMode]);
-
-  const handleFirestoreSyncError = (err: unknown) => {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error('[SmartPack Auth] Firestore sync warning:', msg);
-    if (msg.toLowerCase().includes('permission')) {
-      setAuthNotice(
-        'Signed in, but cloud sync was denied by Firestore rules. Deploy the updated firestore.rules (or verify your email) to enable cloud sync; local mode remains active.'
-      );
-    } else {
-      setAsyncError(err instanceof Error ? err : new Error(msg));
-    }
-  };
-
-  useEffect(() => {
     if (!authReady || !user) return;
     let seeded = false;
     const todayKey = getTodayDateKey();
 
-    void ensureDailyTrackingInitialized(user.uid, todayKey).catch(handleFirestoreSyncError);
+    void ensureDailyTrackingInitialized(user.uid, todayKey).catch((err) => {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    });
 
     const unsubPrefs = subscribeUserPreferences(
       user.uid,
@@ -239,10 +130,12 @@ export function App() {
           setLanguage(prefs.language);
         } else if (!seeded) {
           seeded = true;
-          void syncUserPreferences(user, profiles, language).catch(handleFirestoreSyncError);
+          void syncUserPreferences(user, profiles, language).catch((err) => {
+            setAsyncError(err instanceof Error ? err : new Error(String(err)));
+          });
         }
       },
-      handleFirestoreSyncError
+      (err) => setAsyncError(err)
     );
 
     const unsubScans = subscribeUserScans(
@@ -250,7 +143,7 @@ export function App() {
       (cloudHistory) => {
         setHistory(cloudHistory);
       },
-      handleFirestoreSyncError
+      (err) => setAsyncError(err)
     );
 
     const unsubDaily = subscribeDailyTracking(
@@ -259,7 +152,7 @@ export function App() {
       (tracking) => {
         setDailyTracking(tracking);
       },
-      handleFirestoreSyncError
+      (err) => setAsyncError(err)
     );
 
     return () => {
@@ -270,33 +163,29 @@ export function App() {
   }, [authReady, user]);
 
   useEffect(() => {
-    if (!user) {
-      localStorage.setItem(GUEST_PROFILES_KEY, JSON.stringify(profiles));
-    }
-  }, [profiles, user]);
+    localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(profiles));
+  }, [profiles]);
 
   useEffect(() => {
-    if (!user) {
-      localStorage.setItem(GUEST_LANG_KEY, language);
-    }
-  }, [language, user]);
+    localStorage.setItem(STORAGE_LANG_KEY, language);
+  }, [language]);
 
   useEffect(() => {
-    if (!user) {
-      try {
-        localStorage.setItem(GUEST_HISTORY_KEY, JSON.stringify(history.slice(0, 30)));
-      } catch {
-        // ignore quota limits
-      }
+    try {
+      localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(history.slice(0, 30)));
+    } catch {
+      // ignore quota limits
     }
-  }, [history, user]);
+  }, [history]);
 
   const copy = UI_COPY[language];
 
   const handleLanguageChange = (nextLang: AppLanguage) => {
     setLanguage(nextLang);
     if (user) {
-      void syncUserPreferences(user, profiles, nextLang).catch(handleFirestoreSyncError);
+      void syncUserPreferences(user, profiles, nextLang).catch((err) => {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      });
     }
   };
 
@@ -315,22 +204,19 @@ export function App() {
         }
       }
       if (user) {
-        void syncUserPreferences(user, next, language).catch(handleFirestoreSyncError);
+        void syncUserPreferences(user, next, language).catch((err) => {
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        });
       }
       return next;
     });
   };
 
-  const saveToHistory = (
-    result: ScanResult,
-    thumbnail?: string,
-    report?: FoodHealthReport
-  ) => {
+  const saveToHistory = (result: ScanResult, thumbnail?: string) => {
     const newItem: HistoryItem = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       timestamp: Date.now(),
       result,
-      healthReport: report,
       profiles,
       language,
       thumbnail,
@@ -348,202 +234,17 @@ export function App() {
         profiles,
         language,
         getTodayDateKey()
-      ).catch(handleFirestoreSyncError);
-    }
-  };
-
-  const getCompressedThumb = async (sourceImg: string | null): Promise<string | undefined> => {
-    if (!sourceImg) return undefined;
-    if (sourceImg.length <= 500_000) return sourceImg;
-    try {
-      const resp = await fetch(sourceImg);
-      return await compressImageFile(await resp.blob());
-    } catch {
-      return undefined;
-    }
-  };
-
-  const runGeminiFromOcrText = async (
-    textToAnalyze: string,
-    sections: OcrStructuredSections,
-    extractedOcr?: OcrExtractionResult | null,
-    fallbackReport?: FoodHealthReport,
-    forceRetry = false,
-    sourceImageParam?: string | null
-  ) => {
-    const signature = `${textToAnalyze.trim()}|${profiles.join(',')}|${language}`;
-    if (!forceRetry && lastAnalyzedSignatureRef.current === signature) {
-      return;
-    }
-    if (isScanning || isScanningRef.current) return;
-
-    lastAnalyzedSignatureRef.current = signature;
-    isScanningRef.current = true;
-    setIsScanning(true);
-    setScanError(null);
-
-    try {
-      const res = await fetch('/api/analyze-ocr-text', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          ocrText: textToAnalyze,
-          sections,
-          profiles,
-          language,
-        }),
+      ).catch((err) => {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
       });
-      const rawText = await res.text();
-      const trimmed = rawText.trim();
-      const data = parseSafeJson(trimmed);
-      const isValidReportShape =
-        data !== null &&
-        typeof data.overall_assessment === 'object' &&
-        data.overall_assessment !== null &&
-        typeof data.ingredients_section === 'object' &&
-        typeof data.nutrition_section === 'object' &&
-        Array.isArray((data.nutrition_section as Record<string, unknown>)?.rows);
-
-      if (!res.ok || !isValidReportShape) {
-        if (trimmed.startsWith('<')) {
-          setScanError({
-            code: 'HTML_RESPONSE',
-            message: `Server returned an unexpected HTML page (HTTP ${res.status}). Your offline OCR report remains available.`,
-          });
-        } else {
-          setScanError({
-            code: typeof data?.error === 'string' ? data.error : 'ANALYSIS_FAILED',
-            message:
-              typeof data?.message === 'string'
-                ? data.message
-                : `Unable to reach Gemini AI right now (HTTP ${res.status}).`,
-          });
-        }
-        if (fallbackReport && !scanSavedForCurrentImageRef.current) {
-          scanSavedForCurrentImageRef.current = true;
-          const compat = foodHealthReportToScanResult(fallbackReport, extractedOcr);
-          const thumb = await getCompressedThumb(sourceImageParam ?? scanImage);
-          saveToHistory(compat, thumb, fallbackReport);
-        }
-        return;
-      }
-
-      const geminiReport = data as unknown as FoodHealthReport;
-      const compat = foodHealthReportToScanResult(geminiReport, extractedOcr);
-      setIsSampleResult(false);
-      setFoodHealthReport(geminiReport);
-      setScanResult(null);
-
-      if (!scanSavedForCurrentImageRef.current) {
-        scanSavedForCurrentImageRef.current = true;
-        const thumb = await getCompressedThumb(sourceImageParam ?? scanImage);
-        saveToHistory(compat, thumb, geminiReport);
-      }
-    } catch {
-      setScanError({
-        code: 'NETWORK_ERROR',
-        message: 'Could not reach Gemini AI right now. Your OCR-extracted text and offline analysis remain preserved.',
-      });
-      if (fallbackReport && !scanSavedForCurrentImageRef.current) {
-        scanSavedForCurrentImageRef.current = true;
-        const compat = foodHealthReportToScanResult(fallbackReport, extractedOcr);
-        const thumb = await getCompressedThumb(sourceImageParam ?? scanImage);
-        saveToHistory(compat, thumb, fallbackReport);
-      }
-    } finally {
-      isScanningRef.current = false;
-      setIsScanning(false);
     }
-  };
-
-  const runOcrExtraction = async (
-    imageToRead: string,
-    overrideOptions?: OcrPreprocessOptions,
-    overrideLang?: OcrLanguageCode
-  ) => {
-    if (isOcrRunning || isOcrRunningRef.current) return;
-    isOcrRunningRef.current = true;
-    const controller = new AbortController();
-    ocrAbortControllerRef.current = controller;
-    setIsOcrRunning(true);
-    setOcrError(null);
-    setOcrProgress({
-      stage: 'preprocessing',
-      statusText: 'Preparing image & reading label text...',
-      progressPct: 5,
-    });
-
-    try {
-      const extracted = await runFoodLabelOcr({
-        originalDataUrl: imageToRead,
-        language: overrideLang ?? ocrLanguage,
-        preprocessOptions: overrideOptions ?? ocrPreprocessOptions,
-        onProgress: setOcrProgress,
-        signal: controller.signal,
-      });
-      setOcrResult(extracted);
-      setOcrEditedText(extracted.rawText);
-
-      const offlineReport = buildOfflineFoodHealthReport(extracted, profiles);
-      setFoodHealthReport(offlineReport);
-      setScanResult(null);
-      setIsSampleResult(false);
-
-      if (extracted.hasText) {
-        setShowExtractedText(false);
-        void runGeminiFromOcrText(
-          extracted.rawText,
-          extracted.sections,
-          extracted,
-          offlineReport,
-          false,
-          imageToRead
-        );
-      } else {
-        setShowExtractedText(true);
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setOcrError('OCR scan was cancelled. Tap Retry OCR to run again.');
-      } else {
-        setOcrError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to extract text from this image. Please try again.'
-        );
-      }
-    } finally {
-      isOcrRunningRef.current = false;
-      ocrAbortControllerRef.current = null;
-      setIsOcrRunning(false);
-    }
-  };
-
-  const cancelOcrExtraction = () => {
-    ocrAbortControllerRef.current?.abort();
   };
 
   const runScanAnalysis = async (imageToScan: string) => {
-    if (isScanning || isScanningRef.current) return;
-    isScanningRef.current = true;
+    if (isScanning) return;
     setIsScanning(true);
     setScanError(null);
     try {
-      let uploadImage = imageToScan;
-      if (imageToScan.length > 900_000) {
-        try {
-          const resp = await fetch(imageToScan);
-          const blob = await resp.blob();
-          uploadImage = await compressImageFile(blob);
-        } catch {
-          uploadImage = imageToScan;
-        }
-      }
-
       const res = await fetch('/api/scan-label', {
         method: 'POST',
         credentials: 'same-origin',
@@ -551,7 +252,7 @@ export function App() {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({ image: uploadImage, profiles, language }),
+        body: JSON.stringify({ image: imageToScan, profiles, language }),
       });
       const rawText = await res.text();
       const trimmed = rawText.trim();
@@ -584,11 +285,8 @@ export function App() {
         return;
       }
       const parsed = data as unknown as ScanResult;
-      setIsSampleResult(false);
-      setFoodHealthReport(null);
-      setShowExtractedText(false);
       setScanResult(parsed);
-      saveToHistory(parsed, uploadImage);
+      saveToHistory(parsed, imageToScan);
     } catch (err) {
       void runScanEndpointDiagnostic({ originalError: err });
       setScanError({
@@ -596,63 +294,27 @@ export function App() {
         message: 'Could not reach the SmartPack analyzer. Try one of the sample labels below.',
       });
     } finally {
-      isScanningRef.current = false;
       setIsScanning(false);
     }
   };
 
   const handleScanImageSelect = (dataUrl: string | null) => {
-    ocrAbortControllerRef.current?.abort();
-    lastAnalyzedSignatureRef.current = null;
-    scanSavedForCurrentImageRef.current = false;
     setScanImage(dataUrl);
     setScanError(null);
-    setScanResult(null);
-    setFoodHealthReport(null);
-    setShowExtractedText(false);
-    setOcrError(null);
-    setOcrResult(null);
-    setOcrEditedText('');
-    const resetOpts: OcrPreprocessOptions = {
-      crop: null,
-      rotationDeg: 0,
-      autoRotate: ocrPreprocessOptions.autoRotate ?? true,
-      mode: ocrPreprocessOptions.mode ?? 'auto',
-    };
-    setOcrPreprocessOptions(resetOpts);
     if (dataUrl) {
-      void runOcrExtraction(dataUrl, resetOpts, ocrLanguage);
+      void runScanAnalysis(dataUrl);
     }
-  };
-
-  const resetCurrentScan = () => {
-    ocrAbortControllerRef.current?.abort();
-    lastAnalyzedSignatureRef.current = null;
-    scanSavedForCurrentImageRef.current = false;
-    setIsSampleResult(false);
-    setScanResult(null);
-    setFoodHealthReport(null);
-    setScanImage(null);
-    setOcrResult(null);
-    setOcrEditedText('');
-    setOcrError(null);
-    setShowExtractedText(false);
-    setScanError(null);
   };
 
   const loadSamplePreset = (presetId: string) => {
     const found = SAMPLE_LABELS.find((s) => s.id === presetId);
     if (!found) return;
     const localized = found.results[language];
-    setIsSampleResult(true);
-    setFoodHealthReport(null);
     setScanResult(localized);
     setScanImage(null);
-    setOcrResult(null);
-    setOcrEditedText('');
-    setShowExtractedText(false);
     setScanError(null);
     setShowSamplePicker(false);
+    saveToHistory(localized);
     setActiveTab('scan');
   };
 
@@ -732,28 +394,12 @@ export function App() {
             {user ? (
               <button
                 type="button"
-                disabled={isSigningOut}
-                onClick={async () => {
-                  if (isSigningOut) return;
-                  console.log('[SmartPack Auth] Logout button clicked');
-                  setIsSigningOut(true);
-                  setAuthNotice(null);
-                  try {
-                    await signOutUser();
-                    setGuestMode(false);
-                    setActiveTab('home');
-                    resetCurrentScan();
-                    console.log('[SmartPack Auth] Logout complete; redirecting to login page');
-                  } catch (err) {
-                    const message = err instanceof Error ? err.message : String(err);
-                    console.error('[SmartPack Auth] Logout failed:', err);
-                    setAuthNotice(`Unable to sign out right now: ${message}`);
-                  } finally {
-                    setIsSigningOut(false);
-                  }
+                onClick={() => {
+                  setGuestMode(false);
+                  void signOutUser();
                 }}
                 aria-label="Sign out"
-                className="min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-bold text-slate-800 flex items-center gap-2 whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 flex items-center gap-2 whitespace-nowrap shrink-0"
               >
                 {user.photoURL ? (
                   <img
@@ -764,19 +410,14 @@ export function App() {
                   />
                 ) : null}
                 <span className="hidden sm:inline max-w-[100px] truncate">
-                  {isSigningOut
-                    ? 'Signing out...'
-                    : user.displayName?.split(' ')[0] || user.email?.split('@')[0] || 'Account'}
+                  {user.displayName?.split(' ')[0] || 'Account'}
                 </span>
                 <LogOut className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  console.log('[SmartPack Auth] Guest user clicked Sign in; redirecting to login page');
-                  setGuestMode(false);
-                }}
+                onClick={() => setGuestMode(false)}
                 className="min-h-[44px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
@@ -789,25 +430,6 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-24 md:pb-10">
-        {authNotice && (
-          <div
-            role="alert"
-            className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-950 flex items-start justify-between gap-3"
-          >
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{authNotice}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAuthNotice(null)}
-              aria-label="Dismiss notice"
-              className="p-1 text-amber-700 hover:text-amber-950 shrink-0"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-        )}
         {activeTab === 'home' && (
           <div className="space-y-8">
             {/* Hero + Language Toggle */}
@@ -890,7 +512,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    resetCurrentScan();
+                    setScanResult(null);
+                    setScanError(null);
                     setActiveTab('scan');
                   }}
                   className="min-h-[76px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white p-5 text-left flex items-center justify-between gap-4 transition-colors shadow-sm"
@@ -1001,67 +624,8 @@ export function App() {
 
         {activeTab === 'scan' && (
           <div className="space-y-5">
-            {foodHealthReport ? (
-              <FoodHealthReportView
-                report={foodHealthReport}
-                ocrResult={ocrResult}
-                profiles={profiles}
-                isGeminiRunning={isScanning}
-                geminiError={scanError}
-                showExtractedText={showExtractedText}
-                onToggleExtractedText={() => setShowExtractedText((prev) => !prev)}
-                onRetryGemini={() => {
-                  if (ocrResult) {
-                    const text = ocrEditedText.trim() || ocrResult.rawText;
-                    void runGeminiFromOcrText(
-                      text,
-                      ocrResult.sections,
-                      ocrResult,
-                      foodHealthReport,
-                      true
-                    );
-                  }
-                }}
-                onScanAnother={resetCurrentScan}
-                onCompare={(compat) => {
-                  setCompareLeft(compat);
-                  setActiveTab('compare');
-                }}
-                compatScanResult={foodHealthReportToScanResult(foodHealthReport, ocrResult)}
-                extractedTextPanel={
-                  scanImage ? (
-                    <OcrResultView
-                      originalImage={scanImage}
-                      ocrResult={ocrResult}
-                      isOcrRunning={isOcrRunning}
-                      ocrProgress={ocrProgress}
-                      ocrError={ocrError}
-                      ocrLanguage={ocrLanguage}
-                      preprocessOptions={ocrPreprocessOptions}
-                      onChangeLanguage={setOcrLanguage}
-                      onChangePreprocessOptions={setOcrPreprocessOptions}
-                      onRescan={(overrideOpts, overrideLang) => {
-                        if (scanImage) {
-                          void runOcrExtraction(scanImage, overrideOpts, overrideLang);
-                        }
-                      }}
-                      onCancelOcr={cancelOcrExtraction}
-                      editedText={ocrEditedText}
-                      onEditedTextChange={setOcrEditedText}
-                      isGeminiRunning={isScanning}
-                      geminiError={scanError}
-                      onAnalyzeTextWithGemini={(text, sections) => {
-                        void runGeminiFromOcrText(text, sections, ocrResult, foodHealthReport, true);
-                      }}
-                      onAnalyzePhotoWithGemini={() => {
-                        if (scanImage) void runScanAnalysis(scanImage);
-                      }}
-                    />
-                  ) : null
-                }
-              />
-            ) : !scanResult ? (
-              <div className="space-y-5 max-w-5xl mx-auto">
+            {!scanResult ? (
+              <div className="space-y-5 max-w-3xl mx-auto">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
@@ -1086,36 +650,30 @@ export function App() {
 
                 <ScannerBox
                   title="Back-of-Pack Label Photo"
-                  subtitle="Upload or capture the ingredients and nutrition table (JPG, JPEG, PNG, WEBP up to 20 MB) for a complete Food Health Analysis."
+                  subtitle="Capture ingredients list and nutrition facts table"
                   image={scanImage}
                   onImageChange={handleScanImageSelect}
-                  isScanning={isScanning || isOcrRunning}
-                  scanningMessages={
-                    isOcrRunning
-                      ? [
-                          ocrProgress?.statusText || 'Preprocessing label photo...',
-                          'Reading ingredients, additives & nutrition values...',
-                          'Preparing Food Health Analysis...',
-                        ]
-                      : undefined
-                  }
-                  error={
-                    ocrError
-                      ? { code: 'OCR_ERROR', message: ocrError }
-                      : !scanImage
-                      ? scanError
-                      : null
-                  }
+                  isScanning={isScanning}
+                  error={scanError}
                   onRetry={() => {
-                    if (scanImage) void runOcrExtraction(scanImage);
+                    if (scanImage) void runScanAnalysis(scanImage);
                     else setScanError(null);
                   }}
                   onUseSamples={() => {
                     setShowSamplePicker(true);
                     setActiveTab('home');
                   }}
-                  preserveOriginal
                 />
+
+                {scanImage && !isScanning && !scanError && (
+                  <button
+                    type="button"
+                    onClick={() => void runScanAnalysis(scanImage)}
+                    className="w-full min-h-[50px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-base"
+                  >
+                    Analyze Label Now
+                  </button>
+                )}
               </div>
             ) : (
               <ScanResultView
@@ -1123,8 +681,11 @@ export function App() {
                 profiles={profiles}
                 language={language}
                 dailyTracking={dailyTracking}
-                isSample={isSampleResult}
-                onScanAnother={resetCurrentScan}
+                onScanAnother={() => {
+                  setScanResult(null);
+                  setScanImage(null);
+                  setScanError(null);
+                }}
                 onCompare={(res) => {
                   setCompareLeft(res);
                   setActiveTab('compare');
@@ -1161,27 +722,20 @@ export function App() {
             dailyTracking={dailyTracking}
             language={language}
             onSelectItem={(item) => {
-              setIsSampleResult(false);
-              if (item.healthReport) {
-                setFoodHealthReport(item.healthReport);
-                setScanResult(null);
-              } else {
-                setFoodHealthReport(null);
-                setScanResult(item.result);
-              }
+              setScanResult(item.result);
               setActiveTab('scan');
             }}
             onClearHistory={() => {
               const ids = history.map((h) => h.id);
               setHistory([]);
               if (user) {
-                void clearUserScansInFirestore(user.uid, ids, getTodayDateKey()).catch(
-                  handleFirestoreSyncError
-                );
+                void clearUserScansInFirestore(user.uid, ids, getTodayDateKey()).catch((err) => {
+                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                });
               }
             }}
             onGoScan={() => {
-              resetCurrentScan();
+              setScanResult(null);
               setActiveTab('scan');
             }}
           />

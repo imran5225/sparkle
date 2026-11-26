@@ -1,16 +1,9 @@
 import { initializeApp } from 'firebase/app';
 import {
-  browserLocalPersistence,
-  browserSessionPersistence,
-  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
-  inMemoryPersistence,
-  setPersistence,
-  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
-  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -39,42 +32,11 @@ import type {
   ScanResult,
 } from './types';
 
-console.log('[SmartPack Auth] Initializing Firebase app for project:', firebaseConfig.projectId, 'authDomain:', firebaseConfig.authDomain);
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-let persistencePromise: Promise<string> | null = null;
-
-export function ensureAuthPersistence(): Promise<string> {
-  if (!persistencePromise) {
-    persistencePromise = (async () => {
-      console.log('[SmartPack Auth] Configuring browserLocalPersistence...');
-      try {
-        await setPersistence(auth, browserLocalPersistence);
-        console.log('[SmartPack Auth] Auth persistence set to browserLocalPersistence');
-        return 'local';
-      } catch (localErr) {
-        console.warn('[SmartPack Auth] browserLocalPersistence unavailable, falling back to browserSessionPersistence:', localErr);
-        try {
-          await setPersistence(auth, browserSessionPersistence);
-          console.log('[SmartPack Auth] Auth persistence set to browserSessionPersistence');
-          return 'session';
-        } catch (sessionErr) {
-          console.warn('[SmartPack Auth] browserSessionPersistence unavailable, falling back to inMemoryPersistence:', sessionErr);
-          await setPersistence(auth, inMemoryPersistence);
-          console.log('[SmartPack Auth] Auth persistence set to inMemoryPersistence');
-          return 'memory';
-        }
-      }
-    })();
-  }
-  return persistencePromise;
-}
-
-void ensureAuthPersistence();
 
 export enum OperationType {
   CREATE = 'create',
@@ -139,45 +101,12 @@ async function testConnection() {
 }
 void testConnection();
 
-export async function signInWithEmail(email: string, password: string) {
-  console.log('[SmartPack Auth] Starting email/password sign-in for:', email);
-  await ensureAuthPersistence();
-  const credential = await signInWithEmailAndPassword(auth, email, password);
-  console.log('[SmartPack Auth] Email/password sign-in succeeded. UID:', credential.user.uid);
-  return credential;
-}
-
-export async function signUpWithEmail(email: string, password: string, displayName?: string) {
-  console.log('[SmartPack Auth] Starting email/password sign-up for:', email);
-  await ensureAuthPersistence();
-  const credential = await createUserWithEmailAndPassword(auth, email, password);
-  const trimmedName = displayName?.trim();
-  if (trimmedName) {
-    console.log('[SmartPack Auth] Setting displayName for new user:', credential.user.uid);
-    try {
-      await updateProfile(credential.user, { displayName: trimmedName.slice(0, 120) });
-      await credential.user.reload();
-      await credential.user.getIdToken(true);
-    } catch (profileErr) {
-      console.warn('[SmartPack Auth] Could not set displayName on profile:', profileErr);
-    }
-  }
-  console.log('[SmartPack Auth] Email/password sign-up succeeded. UID:', credential.user.uid);
-  return credential;
-}
-
 export async function signInWithGoogle() {
-  console.log('[SmartPack Auth] Starting Google popup sign-in. Origin:', window.location.origin);
-  await ensureAuthPersistence();
-  const credential = await signInWithPopup(auth, googleProvider);
-  console.log('[SmartPack Auth] Google sign-in succeeded. UID:', credential.user.uid);
-  return credential;
+  return signInWithPopup(auth, googleProvider);
 }
 
 export async function signOutUser() {
-  console.log('[SmartPack Auth] Calling Firebase signOut for UID:', auth.currentUser?.uid ?? 'none');
-  await signOut(auth);
-  console.log('[SmartPack Auth] Firebase signOut succeeded');
+  return signOut(auth);
 }
 
 export async function syncUserPreferences(

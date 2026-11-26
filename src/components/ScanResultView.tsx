@@ -34,7 +34,6 @@ interface ScanResultViewProps {
   profiles: HealthProfileOption[];
   language: AppLanguage;
   dailyTracking?: DailyTrackingData | null;
-  isSample?: boolean;
   onScanAnother: () => void;
   onCompare: (result: ScanResult) => void;
   onEditProfile: () => void;
@@ -52,7 +51,6 @@ export const ScanResultView: React.FC<ScanResultViewProps> = ({
   profiles,
   language,
   dailyTracking,
-  isSample = false,
   onScanAnother,
   onCompare,
   onEditProfile,
@@ -189,12 +187,6 @@ export const ScanResultView: React.FC<ScanResultViewProps> = ({
                 <VerdictIcon className="w-4 h-4" aria-hidden="true" />
                 {verdictStyle.label}
               </span>
-
-              {isSample && (
-                <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 bg-white/90 px-2.5 py-1 rounded-lg border border-slate-300">
-                  Sample Demo Data · Not AI-analyzed
-                </span>
-              )}
 
               {result.veg_nonveg_mark !== 'unknown' && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-white/80 px-2.5 py-1 rounded-lg border border-slate-200">

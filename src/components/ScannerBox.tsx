@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Upload, RotateCcw, AlertTriangle, Sparkles, X, Loader2 } from 'lucide-react';
+import { Camera, Upload, RotateCcw, AlertTriangle, Sparkles, X } from 'lucide-react';
 import { compressImageFile } from '../utils/nutrition';
-import { readOriginalImageFile } from '../utils/imagePreprocessing';
 
 interface ScannerBoxProps {
   title: string;
@@ -14,7 +13,6 @@ interface ScannerBoxProps {
   onRetry?: () => void;
   onUseSamples?: () => void;
   compact?: boolean;
-  preserveOriginal?: boolean;
 }
 
 const DEFAULT_SCAN_MESSAGES = [
@@ -35,7 +33,6 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
   onRetry,
   onUseSamples,
   compact = false,
-  preserveOriginal = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -69,10 +66,8 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
     if (!file) return;
     setLocalError(null);
     try {
-      const dataUrl = preserveOriginal
-        ? await readOriginalImageFile(file)
-        : await compressImageFile(file);
-      onImageChange(dataUrl);
+      const compressed = await compressImageFile(file);
+      onImageChange(compressed);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Unable to read that image.');
     }
@@ -127,7 +122,7 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
       setLocalError('Camera is still warming up. Wait a second and tap Capture Label again.');
       return;
     }
-    const maxDim = preserveOriginal ? 1920 : 1280;
+    const maxDim = 1800;
     let width = video.videoWidth;
     let height = video.videoHeight;
     if (width > maxDim || height > maxDim) {
@@ -143,10 +138,7 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(video, 0, 0, width, height);
-      let dataUrl = canvas.toDataURL('image/jpeg', preserveOriginal ? 0.92 : 0.8);
-      if (!preserveOriginal && dataUrl.length > 750_000) {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.68);
-      }
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
       onImageChange(dataUrl);
     }
     closeLiveCamera();
@@ -179,7 +171,7 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/jpeg,image/jpg,image/png,image/webp"
+        accept="image/*"
         className="hidden"
         onChange={(e) => {
           void handleFile(e.target.files?.[0]);
@@ -189,7 +181,7 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
       <input
         ref={cameraInputRef}
         type="file"
-        accept="image/jpeg,image/jpg,image/png,image/webp"
+        accept="image/*"
         capture="environment"
         className="hidden"
         onChange={(e) => {
@@ -300,14 +292,8 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
                   ? 'Could not read that label clearly'
                   : error?.code === 'MODEL_BUSY'
                   ? 'AI service temporarily busy'
-                  : error?.code === 'RATE_LIMITED'
-                  ? 'Rate limit temporarily reached'
                   : error?.code === 'QUOTA_EXCEEDED'
-                  ? 'Gemini API quota exhausted'
-                  : error?.code === 'API_KEY_ERROR' || error?.code === 'API_KEY_MISSING'
-                  ? 'Gemini API key needs configuration'
-                  : error?.code === 'TIMEOUT'
-                  ? 'Analysis timed out'
+                  ? 'API quota temporarily reached'
                   : 'Unable to analyze right now'}
               </p>
               <p className="text-sm text-rose-800">
@@ -322,28 +308,21 @@ export const ScannerBox: React.FC<ScannerBoxProps> = ({
                 {onRetry && (
                   <button
                     type="button"
-                    disabled={isScanning}
                     onClick={() => {
-                      if (isScanning) return;
                       setLocalError(null);
                       onRetry();
                     }}
-                    className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center gap-1.5"
+                    className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold flex items-center gap-1.5"
                   >
-                    {isScanning ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                    )}
-                    {isScanning ? 'Retrying...' : 'Retry'}
+                    <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                    Retry
                   </button>
                 )}
                 {onUseSamples && (
                   <button
                     type="button"
-                    disabled={isScanning}
                     onClick={onUseSamples}
-                    className="min-h-[44px] px-4 rounded-xl bg-white border border-rose-300 hover:bg-rose-100 disabled:opacity-60 text-rose-900 text-sm font-semibold flex items-center gap-1.5"
+                    className="min-h-[44px] px-4 rounded-xl bg-white border border-rose-300 hover:bg-rose-100 text-rose-900 text-sm font-semibold flex items-center gap-1.5"
                   >
                     <Sparkles className="w-4 h-4" aria-hidden="true" />
                     Try Sample Labels

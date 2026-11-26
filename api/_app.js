@@ -8,8 +8,8 @@ function resolveGeminiKeyEntry() {
   const candidates = [
     ['GEMINI_API_KEY', process.env.GEMINI_API_KEY],
     ['SPARKLE', process.env.SPARKLE],
-    ['SPARKLE_API_KEY', process.env.SPARKLE_API_KEY],
     ['sparkle', process.env.sparkle],
+    ['SPARKLE_API_KEY', process.env.SPARKLE_API_KEY],
     ['sparkle_api_key', process.env.sparkle_api_key],
     ['Sparkle', process.env.Sparkle],
   ];
@@ -213,389 +213,6 @@ const lieDetectorSchema = {
   ],
 };
 
-const NUTRITION_ROW_ORDER = [
-  'Energy',
-  'Total Fat',
-  'Saturated Fat',
-  'Trans Fat',
-  'Carbohydrates',
-  'Total Sugar',
-  'Added Sugar',
-  'Protein',
-  'Sodium',
-  'Dietary Fibre',
-];
-
-const foodHealthReportSchema = {
-  type: Type.OBJECT,
-  properties: {
-    image_readable: { type: Type.BOOLEAN },
-    unreadable_reason: { type: Type.STRING, nullable: true },
-    overall_assessment: {
-      type: Type.OBJECT,
-      properties: {
-        product_name: { type: Type.STRING, nullable: true },
-        assessment: {
-          type: Type.STRING,
-          enum: [
-            'Good everyday option',
-            'Better consumed occasionally',
-            'Consider a healthier alternative',
-          ],
-        },
-        nutritional_observations: { type: Type.ARRAY, items: { type: Type.STRING } },
-        ingredient_concerns: { type: Type.ARRAY, items: { type: Type.STRING } },
-        positive_aspects: { type: Type.ARRAY, items: { type: Type.STRING } },
-        uncertain_ocr_warnings: { type: Type.ARRAY, items: { type: Type.STRING } },
-      },
-      required: [
-        'product_name',
-        'assessment',
-        'nutritional_observations',
-        'ingredient_concerns',
-        'positive_aspects',
-        'uncertain_ocr_warnings',
-      ],
-    },
-    ingredients_section: {
-      type: Type.OBJECT,
-      properties: {
-        ingredients: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              name: { type: Type.STRING },
-              purpose: { type: Type.STRING },
-              purpose_source: {
-                type: Type.STRING,
-                enum: ['Printed on label', 'Inferred food-science role', 'Unclear'],
-              },
-              category: {
-                type: Type.STRING,
-                enum: ['Major ingredient', 'Additive', 'Processing ingredient'],
-              },
-            },
-            required: ['name', 'purpose', 'purpose_source', 'category'],
-          },
-        },
-        preservatives_and_additives: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              name: { type: Type.STRING },
-              code: { type: Type.STRING, nullable: true },
-              category_type: { type: Type.STRING },
-              purpose: { type: Type.STRING },
-              quantity_disclosed: { type: Type.BOOLEAN },
-              disclosed_amount: { type: Type.STRING, nullable: true },
-              safety_considerations: { type: Type.STRING },
-            },
-            required: [
-              'name',
-              'code',
-              'category_type',
-              'purpose',
-              'quantity_disclosed',
-              'disclosed_amount',
-              'safety_considerations',
-            ],
-          },
-        },
-        absence_note: { type: Type.STRING },
-      },
-      required: ['ingredients', 'preservatives_and_additives', 'absence_note'],
-    },
-    nutrition_section: {
-      type: Type.OBJECT,
-      properties: {
-        serving_size: { type: Type.STRING, nullable: true },
-        servings_per_pack: { type: Type.STRING, nullable: true },
-        primary_basis: {
-          type: Type.STRING,
-          enum: ['Per 100 g', 'Per serving', 'Per package', 'Mixed / see columns', 'Not Disclosed'],
-        },
-        rows: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              nutrient: {
-                type: Type.STRING,
-                enum: NUTRITION_ROW_ORDER,
-              },
-              per_100g: { type: Type.STRING, nullable: true },
-              per_serving: { type: Type.STRING, nullable: true },
-              per_package: { type: Type.STRING, nullable: true },
-              percent_dv: { type: Type.STRING, nullable: true },
-              uncertain: { type: Type.BOOLEAN },
-            },
-            required: ['nutrient', 'per_100g', 'per_serving', 'per_package', 'percent_dv', 'uncertain'],
-          },
-        },
-        uncertainty_note: { type: Type.STRING, nullable: true },
-      },
-      required: ['serving_size', 'servings_per_pack', 'primary_basis', 'rows', 'uncertainty_note'],
-    },
-    attention_section: {
-      type: Type.OBJECT,
-      properties: {
-        items: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              ingredient: { type: Type.STRING },
-              why_attention: { type: Type.STRING },
-              depends_on: { type: Type.STRING },
-              possible_health_concern: { type: Type.STRING },
-              evidence_level: {
-                type: Type.STRING,
-                enum: ['High concern', 'Moderate concern', 'Low concern', 'Insufficient information'],
-              },
-              evidence_reference: { type: Type.STRING },
-            },
-            required: [
-              'ingredient',
-              'why_attention',
-              'depends_on',
-              'possible_health_concern',
-              'evidence_level',
-              'evidence_reference',
-            ],
-          },
-        },
-        all_clear_note: { type: Type.STRING, nullable: true },
-      },
-      required: ['items', 'all_clear_note'],
-    },
-    alternatives_section: {
-      type: Type.OBJECT,
-      properties: {
-        items: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              name: { type: Type.STRING },
-              why_better: { type: Type.STRING },
-              concern_addressed: { type: Type.STRING },
-              what_to_check: { type: Type.STRING },
-              replacement_type: {
-                type: Type.STRING,
-                enum: ['Direct replacement', 'Alternative snack option'],
-              },
-            },
-            required: [
-              'name',
-              'why_better',
-              'concern_addressed',
-              'what_to_check',
-              'replacement_type',
-            ],
-          },
-        },
-      },
-      required: ['items'],
-    },
-    allergens_detected: { type: Type.ARRAY, items: { type: Type.STRING } },
-    guidance_disclaimer: { type: Type.STRING },
-  },
-  required: [
-    'image_readable',
-    'overall_assessment',
-    'ingredients_section',
-    'nutrition_section',
-    'attention_section',
-    'alternatives_section',
-    'allergens_detected',
-    'guidance_disclaimer',
-  ],
-};
-
-const LIE_NUTRITION_ROW_ORDER = [
-  'Energy',
-  'Total Fat',
-  'Saturated Fat',
-  'Trans Fat',
-  'Carbohydrates',
-  'Total Sugar',
-  'Added Sugar',
-  'Protein',
-  'Sodium',
-  'Fibre',
-];
-
-const lieDetectorAuditSchema = {
-  type: Type.OBJECT,
-  properties: {
-    product_match: {
-      type: Type.OBJECT,
-      properties: {
-        is_match: { type: Type.BOOLEAN },
-        front_product_name: { type: Type.STRING, nullable: true },
-        back_product_name: { type: Type.STRING, nullable: true },
-        mismatch_reason: { type: Type.STRING, nullable: true },
-      },
-      required: ['is_match', 'front_product_name', 'back_product_name', 'mismatch_reason'],
-    },
-    overall_assessment: {
-      type: Type.OBJECT,
-      properties: {
-        product_name: { type: Type.STRING },
-        no_claims_detected: { type: Type.BOOLEAN },
-        summary_explanation: { type: Type.STRING },
-      },
-      required: ['product_name', 'no_claims_detected', 'summary_explanation'],
-    },
-    claims: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          marketing_claim: { type: Type.STRING },
-          back_pack_evidence: { type: Type.STRING },
-          verdict: {
-            type: Type.STRING,
-            enum: ['Supported', 'Partially true', 'Misleading', 'Unverifiable'],
-          },
-          explanation: { type: Type.STRING },
-        },
-        required: ['marketing_claim', 'back_pack_evidence', 'verdict', 'explanation'],
-      },
-    },
-    ingredients_section: {
-      type: Type.OBJECT,
-      properties: {
-        ingredients: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              name: { type: Type.STRING },
-              purpose: { type: Type.STRING },
-              purpose_source: {
-                type: Type.STRING,
-                enum: ['Printed on label', 'Inferred food-science role', 'Unclear'],
-              },
-              category: {
-                type: Type.STRING,
-                enum: ['Major ingredient', 'Additive', 'Processing ingredient'],
-              },
-            },
-            required: ['name', 'purpose', 'purpose_source', 'category'],
-          },
-        },
-        preservatives_and_additives: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              name: { type: Type.STRING },
-              code: { type: Type.STRING, nullable: true },
-              category_type: { type: Type.STRING },
-              purpose: { type: Type.STRING },
-              quantity_disclosed: { type: Type.BOOLEAN },
-              disclosed_amount: { type: Type.STRING, nullable: true },
-              safety_considerations: { type: Type.STRING },
-            },
-            required: [
-              'name',
-              'code',
-              'category_type',
-              'purpose',
-              'quantity_disclosed',
-              'disclosed_amount',
-              'safety_considerations',
-            ],
-          },
-        },
-        absence_note: { type: Type.STRING },
-      },
-      required: ['ingredients', 'preservatives_and_additives', 'absence_note'],
-    },
-    nutrition_section: {
-      type: Type.OBJECT,
-      properties: {
-        serving_size: { type: Type.STRING, nullable: true },
-        servings_per_pack: { type: Type.STRING, nullable: true },
-        rows: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              nutrient: {
-                type: Type.STRING,
-                enum: LIE_NUTRITION_ROW_ORDER,
-              },
-              amount: { type: Type.STRING },
-              reference_basis: { type: Type.STRING },
-              uncertain: { type: Type.BOOLEAN },
-            },
-            required: ['nutrient', 'amount', 'reference_basis', 'uncertain'],
-          },
-        },
-      },
-      required: ['serving_size', 'servings_per_pack', 'rows'],
-    },
-    attention_section: {
-      type: Type.OBJECT,
-      properties: {
-        items: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              ingredient: { type: Type.STRING },
-              why_attention: { type: Type.STRING },
-              possible_health_concern: { type: Type.STRING },
-              evidence_note: { type: Type.STRING },
-            },
-            required: ['ingredient', 'why_attention', 'possible_health_concern', 'evidence_note'],
-          },
-        },
-        all_clear_note: { type: Type.STRING, nullable: true },
-      },
-      required: ['items', 'all_clear_note'],
-    },
-    alternatives_section: {
-      type: Type.OBJECT,
-      properties: {
-        items: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              name: { type: Type.STRING },
-              why_better: { type: Type.STRING },
-              concern_addressed: { type: Type.STRING },
-              what_to_check: { type: Type.STRING },
-            },
-            required: ['name', 'why_better', 'concern_addressed', 'what_to_check'],
-          },
-        },
-      },
-      required: ['items'],
-    },
-    allergens_detected: { type: Type.ARRAY, items: { type: Type.STRING } },
-    ocr_warnings: { type: Type.ARRAY, items: { type: Type.STRING } },
-    guidance_disclaimer: { type: Type.STRING },
-  },
-  required: [
-    'product_match',
-    'overall_assessment',
-    'claims',
-    'ingredients_section',
-    'nutrition_section',
-    'attention_section',
-    'alternatives_section',
-    'allergens_detected',
-    'ocr_warnings',
-    'guidance_disclaimer',
-  ],
-};
-
 function isValidScanPayload(obj) {
   if (!obj || typeof obj !== 'object') return false;
   if (typeof obj.image_readable !== 'boolean') return false;
@@ -721,603 +338,29 @@ function isValidLiePayload(obj) {
   );
 }
 
-function buildFoodHealthSystemInstruction(profiles, language) {
-  const profileStr = profiles.length > 0 ? profiles.join(', ') : 'None';
-  return [
-    'You are a careful nutrition-data analyst and food scientist analyzing OCR-extracted text from a packaged food label.',
-    'STRICT ACCURACY & MEDICAL-SAFETY RULES:',
-    '1. Do NOT invent missing nutritional values, serving sizes, or ingredient quantities. If a nutrient or quantity is absent or unreadable in the OCR text, set it to null (never guess).',
-    '2. Keep Per 100 g, Per serving, and Per package values strictly in their separate columns with their original units (e.g., "520 kcal", "18.4 g", "310 mg"). NEVER mix or recalculate per-serving into per-100g.',
-    '3. Do NOT assume preservatives or additives are absent unless stated; list only what appears in the OCR text and note that undisclosed items cannot be confirmed.',
-    '4. For every ingredient, distinguish whether its role is "Printed on label" or "Inferred food-science role" (or "Unclear"). Classify each as "Major ingredient", "Additive", or "Processing ingredient".',
-    '5. For preservatives and additives (sodium benzoate, potassium sorbate, sodium nitrite, BHA, BHT, artificial colors, sweeteners, flavor enhancers, emulsifiers, stabilizers), include E-number/INS code if identifiable, purpose, whether quantity is disclosed, and balanced evidence-based safety considerations — do NOT automatically label every additive dangerous.',
-    `6. Tailor observations and attention items to the user's active health profile(s): [${profileStr}].`,
-    '7. In attention_section ("Ingredients That Need Attention"), explain concerns simply, state what risk depends on (quantity, frequency of consumption, or individual sensitivity), distinguish established vs limited evidence, cite recognized public-health references when applicable (e.g., WHO, EFSA, JECFA), avoid medical diagnoses or exaggerated disease claims, and strictly use the 4 evidence levels: "High concern", "Moderate concern", "Low concern", "Insufficient information".',
-    '8. Do NOT judge healthiness using an arbitrary single 0-100 numeric score. Use only the 3-tier assessment: "Good everyday option", "Better consumed occasionally", or "Consider a healthier alternative".',
-    '9. Recommend practical, affordable Better Alternatives explaining why each is better, which concern it addresses, what to check on its label, and whether it is a "Direct replacement" or "Alternative snack option". Never assume "natural", "organic", or "sugar-free" automatically means healthier.',
-    '10. Flag any likely OCR errors or unreadable digits in uncertain_ocr_warnings and row.uncertain=true.',
-    `11. Write all descriptive prose in ${language} while preserving exact English JSON keys and required enum literals.`,
-  ].join('\n');
-}
-
-function isValidFoodHealthPayload(obj) {
-  if (!obj || typeof obj !== 'object') return false;
-  if (typeof obj.image_readable !== 'boolean') return false;
-  if (!obj.image_readable) return true;
-  return (
-    obj.overall_assessment &&
-    typeof obj.overall_assessment === 'object' &&
-    obj.ingredients_section &&
-    typeof obj.ingredients_section === 'object' &&
-    obj.nutrition_section &&
-    typeof obj.nutrition_section === 'object' &&
-    Array.isArray(obj.nutrition_section.rows) &&
-    obj.attention_section &&
-    typeof obj.attention_section === 'object' &&
-    obj.alternatives_section &&
-    typeof obj.alternatives_section === 'object'
-  );
-}
-
-function optStr(val) {
-  if (typeof val !== 'string') return null;
-  const trimmed = val.trim();
-  if (!trimmed || /^not\s+disclosed$/i.test(trimmed) || /^null$/i.test(trimmed)) return null;
-  return trimmed;
-}
-
-function strArray(val) {
-  return Array.isArray(val) ? val.map((v) => String(v).trim()).filter(Boolean) : [];
-}
-
-function normalizeFoodHealthReport(raw) {
-  const oa = raw.overall_assessment || {};
-  const assessmentAllowed = [
-    'Good everyday option',
-    'Better consumed occasionally',
-    'Consider a healthier alternative',
-  ];
-  const assessment = assessmentAllowed.includes(oa.assessment)
-    ? oa.assessment
-    : 'Better consumed occasionally';
-
-  const ingSec = raw.ingredients_section || {};
-  const roleAllowed = ['Major ingredient', 'Additive', 'Processing ingredient'];
-  const srcAllowed = ['Printed on label', 'Inferred food-science role', 'Unclear'];
-
-  const ingredients = Array.isArray(ingSec.ingredients)
-    ? ingSec.ingredients
-        .filter((item) => item && typeof item === 'object' && typeof item.name === 'string' && item.name.trim())
-        .map((item) => ({
-          name: item.name.trim(),
-          purpose: typeof item.purpose === 'string' && item.purpose.trim() ? item.purpose.trim() : 'Role not specified on label.',
-          purpose_source: srcAllowed.includes(item.purpose_source) ? item.purpose_source : 'Inferred food-science role',
-          category: roleAllowed.includes(item.category) ? item.category : 'Major ingredient',
-        }))
-    : [];
-
-  const preservatives_and_additives = Array.isArray(ingSec.preservatives_and_additives)
-    ? ingSec.preservatives_and_additives
-        .filter((a) => a && typeof a === 'object' && typeof a.name === 'string' && a.name.trim())
-        .map((a) => ({
-          name: a.name.trim(),
-          code: optStr(a.code),
-          category_type: typeof a.category_type === 'string' && a.category_type.trim() ? a.category_type.trim() : 'Additive',
-          purpose: typeof a.purpose === 'string' && a.purpose.trim() ? a.purpose.trim() : 'Used in food formulation.',
-          quantity_disclosed: Boolean(a.quantity_disclosed),
-          disclosed_amount: a.quantity_disclosed ? optStr(a.disclosed_amount) : null,
-          safety_considerations:
-            typeof a.safety_considerations === 'string' && a.safety_considerations.trim()
-              ? a.safety_considerations.trim()
-              : 'Permitted within regulated limits; impact depends on total intake.',
-        }))
-    : [];
-
-  const nutSec = raw.nutrition_section || {};
-  const rawRows = Array.isArray(nutSec.rows) ? nutSec.rows : [];
-  const rows = NUTRITION_ROW_ORDER.map((nutrient) => {
-    const found = rawRows.find(
-      (r) => r && typeof r === 'object' && typeof r.nutrient === 'string' && r.nutrient.toLowerCase() === nutrient.toLowerCase()
-    );
-    return {
-      nutrient,
-      per_100g: optStr(found?.per_100g),
-      per_serving: optStr(found?.per_serving),
-      per_package: optStr(found?.per_package),
-      percent_dv: optStr(found?.percent_dv),
-      uncertain: Boolean(found?.uncertain),
-    };
-  });
-
-  const basisAllowed = ['Per 100 g', 'Per serving', 'Per package', 'Mixed / see columns', 'Not Disclosed'];
-  const primary_basis = basisAllowed.includes(nutSec.primary_basis)
-    ? nutSec.primary_basis
-    : rows.some((r) => r.per_100g) && rows.some((r) => r.per_serving)
-    ? 'Mixed / see columns'
-    : rows.some((r) => r.per_100g)
-    ? 'Per 100 g'
-    : rows.some((r) => r.per_serving)
-    ? 'Per serving'
-    : 'Not Disclosed';
-
-  const attSec = raw.attention_section || {};
-  const evAllowed = ['High concern', 'Moderate concern', 'Low concern', 'Insufficient information'];
-  const attentionItems = Array.isArray(attSec.items)
-    ? attSec.items
-        .filter((i) => i && typeof i === 'object' && typeof i.ingredient === 'string' && i.ingredient.trim())
-        .map((i) => ({
-          ingredient: i.ingredient.trim(),
-          why_attention: typeof i.why_attention === 'string' ? i.why_attention.trim() : '',
-          depends_on: typeof i.depends_on === 'string' && i.depends_on.trim() ? i.depends_on.trim() : 'Quantity and frequency of consumption',
-          possible_health_concern: typeof i.possible_health_concern === 'string' ? i.possible_health_concern.trim() : '',
-          evidence_level: evAllowed.includes(i.evidence_level) ? i.evidence_level : 'Insufficient information',
-          evidence_reference: typeof i.evidence_reference === 'string' ? i.evidence_reference.trim() : 'General dietary guidance',
-        }))
-    : [];
-
-  const altSec = raw.alternatives_section || {};
-  const repAllowed = ['Direct replacement', 'Alternative snack option'];
-  const altItems = Array.isArray(altSec.items)
-    ? altSec.items
-        .filter((a) => a && typeof a === 'object' && typeof a.name === 'string' && a.name.trim())
-        .map((a) => ({
-          name: a.name.trim(),
-          why_better: typeof a.why_better === 'string' ? a.why_better.trim() : '',
-          concern_addressed: typeof a.concern_addressed === 'string' ? a.concern_addressed.trim() : '',
-          what_to_check: typeof a.what_to_check === 'string' ? a.what_to_check.trim() : '',
-          replacement_type: repAllowed.includes(a.replacement_type) ? a.replacement_type : 'Direct replacement',
-        }))
-    : [];
-
-  return {
-    source: 'gemini_from_ocr',
-    overall_assessment: {
-      product_name: optStr(oa.product_name),
-      assessment,
-      nutritional_observations: strArray(oa.nutritional_observations),
-      ingredient_concerns: strArray(oa.ingredient_concerns),
-      positive_aspects: strArray(oa.positive_aspects),
-      uncertain_ocr_warnings: strArray(oa.uncertain_ocr_warnings),
-    },
-    ingredients_section: {
-      ingredients,
-      preservatives_and_additives,
-      absence_note:
-        optStr(ingSec.absence_note) ||
-        'Only ingredients and additives printed in the scanned text are shown. Undisclosed substances cannot be assumed absent.',
-    },
-    nutrition_section: {
-      serving_size: optStr(nutSec.serving_size),
-      servings_per_pack: optStr(nutSec.servings_per_pack),
-      primary_basis,
-      rows,
-      uncertainty_note: optStr(nutSec.uncertainty_note),
-    },
-    attention_section: {
-      items: attentionItems,
-      all_clear_note: optStr(attSec.all_clear_note),
-    },
-    alternatives_section: {
-      items: altItems,
-    },
-    allergens_detected: strArray(raw.allergens_detected),
-    guidance_disclaimer:
-      optStr(raw.guidance_disclaimer) ||
-      'General nutrition & ingredient guidance based on label text — not medical advice or a clinical diagnosis.',
-  };
-}
-
-const verifyProductMatchSchema = {
-  type: Type.OBJECT,
-  properties: {
-    status: {
-      type: Type.STRING,
-      enum: [
-        'MATCH_CONFIRMED',
-        'POSSIBLE_MATCH',
-        'MISMATCH_CONFIRMED',
-        'INSUFFICIENT_INFORMATION',
-      ],
-    },
-    front_identity: {
-      type: Type.OBJECT,
-      properties: {
-        brand_name: { type: Type.STRING, nullable: true },
-        product_name: { type: Type.STRING, nullable: true },
-        variant: { type: Type.STRING, nullable: true },
-        category: { type: Type.STRING, nullable: true },
-        recognizable_logos: { type: Type.ARRAY, items: { type: Type.STRING } },
-        packaging_text: { type: Type.ARRAY, items: { type: Type.STRING } },
-        confidence: { type: Type.STRING, enum: ['high', 'medium', 'low'] },
-      },
-      required: [
-        'brand_name',
-        'product_name',
-        'variant',
-        'category',
-        'recognizable_logos',
-        'packaging_text',
-        'confidence',
-      ],
-    },
-    back_identity: {
-      type: Type.OBJECT,
-      properties: {
-        brand_name: { type: Type.STRING, nullable: true },
-        product_name: { type: Type.STRING, nullable: true },
-        variant: { type: Type.STRING, nullable: true },
-        category: { type: Type.STRING, nullable: true },
-        packaging_text: { type: Type.ARRAY, items: { type: Type.STRING } },
-        confidence: { type: Type.STRING, enum: ['high', 'medium', 'low'] },
-      },
-      required: [
-        'brand_name',
-        'product_name',
-        'variant',
-        'category',
-        'packaging_text',
-        'confidence',
-      ],
-    },
-    matched_signals: { type: Type.ARRAY, items: { type: Type.STRING } },
-    conflicting_signals: { type: Type.ARRAY, items: { type: Type.STRING } },
-    reason: { type: Type.STRING },
-  },
-  required: [
-    'status',
-    'front_identity',
-    'back_identity',
-    'matched_signals',
-    'conflicting_signals',
-    'reason',
-  ],
-};
-
-function buildVerifyProductMatchInstruction() {
-  return [
-    'You are a senior computer vision and packaged food verification specialist.',
-    'You are given Image 1 (FRONT of a packaged food product) + Front OCR text, and Image 2 (BACK of a packaged food product) + Back OCR text.',
-    'TASK: Identify brand, product name, product category, and flavour/variant on each image, then determine whether both images belong to the same food packet.',
-    'CRITICAL DISTINCTION RULES:',
-    '- NEVER classify a flavour or variant (e.g., "Cream & Onion", "CREAM", "Classic Salted", "Magic Masala") as the brand_name!',
-    '- NEVER classify a location/city/address (e.g., "Gurugram", "Haryana", "Mumbai", "Sector 18") or customer service role (e.g., "The Consumer Services Manager", "Consumer Care") as brand_name or product_name!',
-    '- NEVER classify legal or manufacturing boilerplate ("is a trademark of...", "Registered trademark", "All rights reserved", "Manufactured by...", "Marketed by...", "FSSAI") as product_name!',
-    'FRONT IDENTIFICATION RULES:',
-    '- Visually inspect Image 1 for recognizable brand logos, packaging colors/graphics, actual product name/category (e.g., Potato Chips), and flavour/variant (e.g., Cream & Onion).',
-    '- Ignore broken OCR fragments like "BI AMERICAN STYLE fill" as product_name.',
-    'BACK IDENTIFICATION RULES (IN ORDER OF RELIABILITY):',
-    '1. Brand logo or clearly identifiable brand name (you MAY extract the brand referenced inside trademark statements, e.g., "Lay\'s" from "Lay\'s is a Trade Mark of PepsiCo, Inc.").',
-    '2. Actual printed product name, if present.',
-    '3. Flavour/variant, if printed or evident from seasoning/ingredients (e.g., Onion powder + milk solids on Cream & Onion chips).',
-    '4. Packaging & product category (including inferring category from ingredients list, e.g., Potatoes + Oil + Salt = Potato Chips).',
-    '5. Supporting packaging text.',
-    'FOUR VERIFICATION STATES:',
-    '- MATCH_CONFIRMED: Brand and product/category (or ingredients + flavour) align across both images with no conflicting brand or category.',
-    '- POSSIBLE_MATCH: Images appear compatible (e.g., brand matches, or visual packaging/ingredients align), but exact product name or variant is incomplete.',
-    '- MISMATCH_CONFIRMED: Strong, reliable evidence images belong to different brands (e.g., Lay\'s vs Bingo) or different food categories (e.g., Potato Chips vs Biscuits). Do NOT reject on flavour OCR noise or missing back product name alone.',
-    '- INSUFFICIENT_INFORMATION: Both visual and OCR cues are too blurry/unreadable to identify either side confidently.',
-  ].join('\n');
-}
-
-function normalizeMatchStatus(rawStatus) {
-  if (typeof rawStatus !== 'string') return null;
-  const cleaned = rawStatus
-    .trim()
-    .toUpperCase()
-    .replace(/[\s\-]+/g, '_');
-  const allowed = ['MATCH_CONFIRMED', 'POSSIBLE_MATCH', 'MISMATCH_CONFIRMED', 'INSUFFICIENT_INFORMATION'];
-  return allowed.includes(cleaned) ? cleaned : null;
-}
-
-function isLikelyNonIdentityText(val) {
-  if (typeof val !== 'string' || !val.trim()) return true;
-  const lower = val.toLowerCase();
-  if (
-    /\b(?:consumer\s*services?|customer\s*services?|consumer\s*care|customer\s*care|manager|helpline|gurugram|gurugran|gurgaon|haryana|sector\s*\d|trade\s*mark|manufactured\s*by|mfd\.?\s*by|all\s+rights\s+reserved)\b/i.test(
-      lower
-    )
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function isValidProductVerifyPayload(obj) {
-  if (!obj || typeof obj !== 'object') return false;
-  const status = normalizeMatchStatus(obj.status);
-  const front = obj.front_identity ?? obj.frontIdentity;
-  const back = obj.back_identity ?? obj.backIdentity;
-  return Boolean(
-    status &&
-      front &&
-      typeof front === 'object' &&
-      back &&
-      typeof back === 'object'
-  );
-}
-
-function normalizeProductVerifyPayload(raw) {
-  const confAllowed = ['high', 'medium', 'low'];
-  const status = normalizeMatchStatus(raw.status) || 'INSUFFICIENT_INFORMATION';
-  const f = raw.front_identity ?? raw.frontIdentity ?? {};
-  const b = raw.back_identity ?? raw.backIdentity ?? {};
-
-  const safeIdentityVal = (val) => {
-    const s = optStr(val);
-    return s && !isLikelyNonIdentityText(s) ? s : null;
-  };
-
-  return {
-    status,
-    front_identity: {
-      brand_name: safeIdentityVal(f.brand_name ?? f.brandName),
-      product_name: safeIdentityVal(f.product_name ?? f.productName),
-      variant: optStr(f.variant),
-      category: optStr(f.category),
-      recognizable_logos: strArray(f.recognizable_logos ?? f.recognizableLogos),
-      packaging_text: strArray(f.packaging_text ?? f.packagingText),
-      confidence: confAllowed.includes(f.confidence) ? f.confidence : 'medium',
-    },
-    back_identity: {
-      brand_name: safeIdentityVal(b.brand_name ?? b.brandName),
-      product_name: safeIdentityVal(b.product_name ?? b.productName),
-      variant: optStr(b.variant),
-      category: optStr(b.category),
-      packaging_text: strArray(b.packaging_text ?? b.packagingText),
-      confidence: confAllowed.includes(b.confidence) ? b.confidence : 'medium',
-    },
-    matched_signals: strArray(raw.matched_signals ?? raw.matchedSignals),
-    conflicting_signals: strArray(raw.conflicting_signals ?? raw.conflictingSignals),
-    reason: optStr(raw.reason) || 'Visual and OCR product verification completed.',
-  };
-}
-
-function buildLieDetectorAuditSystemInstruction(profiles, language, manualConfirmed = false) {
-  const profileStr = profiles.length > 0 ? profiles.join(', ') : 'None';
-  return [
-    'You are an evidence-based food label claim verifier comparing OCR text from the FRONT of a food package against OCR text from the BACK of the same food package.',
-    'STRICT ACCURACY & VERIFICATION RULES:',
-    `1. PRODUCT MATCH CHECK: Compare brand identity, product category, product name, and variant across front and back. Ignore legal/trademark/manufacturing boilerplate ("is a trademark of...", "Manufactured by...", "Marketed by...") as product names, though trademark notices may indicate the brand. ${
-      manualConfirmed
-        ? 'The user visually confirmed both photos belong to the same food packet; ONLY set product_match.is_match=false if there is an unmistakable contradiction between distinct brands, categories, or variants.'
-        : 'Only set product_match.is_match=false if there is clear evidence of different brands, categories, or conflicting variants — do NOT reject merely because front OCR missed a stylized logo or back OCR has trademark boilerplate.'
-    }`,
-    '2. INDIVIDUAL CLAIM VERIFICATION: Extract every marketing, nutrition, health, or ingredient claim from the front text and verify each one individually against the back text.',
-    '3. FOUR STRICT VERDICTS: Assign strictly "Supported", "Partially true", "Misleading", or "Unverifiable".',
-    '   - Do NOT classify a claim as "Misleading" simply because the back label does not mention it — use "Unverifiable" when evidence is missing.',
-    '   - Distinguish "No Added Sugar" (no added sucrose/syrups/honey, even if natural fruit/milk sugars exist) from "Zero Sugar / Sugar Free" (<=0.5 g sugar/100g).',
-    '   - Evaluate "High Protein", "Low Fat", "High Fibre", "Zero Trans Fat" using recognized Codex/FDA/FSSAI nutritional claim thresholds and the exact reference basis printed.',
-    '   - Do NOT invent legal or regulatory violations.',
-    '4. INGREDIENTS & ADDITIVES: List all back-pack ingredients cleanly and list preservatives/additives separately with E/INS code (if identifiable), purpose, balanced non-alarmist safety considerations, and whether quantity is disclosed.',
-    '5. NUTRITIONAL ANALYSIS: Populate all 10 standard nutrients (Energy, Total Fat, Saturated Fat, Trans Fat, Carbohydrates, Total Sugar, Added Sugar, Protein, Sodium, Fibre) preserving exact original units and clearly stating the reference basis (e.g. "Per 100 g" or "Per serving"). Never invent missing numbers — set amount and reference_basis to "Not Disclosed".',
-    `6. INGREDIENTS THAT NEED ATTENTION: Highlight genuine concerns (excess sodium, excessive added sugar, high saturated fat, industrial trans fat, allergens, or additives with exposure-related considerations) tailored to profile(s) [${profileStr}]. Distinguish established vs uncertain evidence and never diagnose diseases or exaggerate.`,
-    '7. BETTER ALTERNATIVES: Suggest practical, affordable alternatives relevant to the scanned product, explaining why better, what concern is addressed, and what to check on the label. Never assume "natural" or "organic" automatically means healthier.',
-    '8. NO SCORE: Do NOT compute or rely on an arbitrary percentage or honesty score.',
-    `9. Write all descriptive prose in ${language} while preserving English JSON keys and enum literals.`,
-  ].join('\n');
-}
-
-function isValidLieDetectorAuditPayload(obj) {
-  if (!obj || typeof obj !== 'object') return false;
-  if (!obj.product_match || typeof obj.product_match !== 'object') return false;
-  if (typeof obj.product_match.is_match !== 'boolean') return false;
-  if (!obj.overall_assessment || typeof obj.overall_assessment !== 'object') return false;
-  return Array.isArray(obj.claims) && obj.nutrition_section && Array.isArray(obj.nutrition_section.rows);
-}
-
-function normalizeLieDetectorAuditReport(raw) {
-  const pm = raw.product_match || {};
-  const oa = raw.overall_assessment || {};
-  const verdictAllowed = ['Supported', 'Partially true', 'Misleading', 'Unverifiable'];
-  const claims = Array.isArray(raw.claims)
-    ? raw.claims
-        .filter((c) => c && typeof c === 'object' && typeof c.marketing_claim === 'string' && c.marketing_claim.trim())
-        .map((c) => ({
-          marketing_claim: c.marketing_claim.trim(),
-          back_pack_evidence:
-            typeof c.back_pack_evidence === 'string' && c.back_pack_evidence.trim()
-              ? c.back_pack_evidence.trim()
-              : 'No direct evidence found on back label.',
-          verdict: verdictAllowed.includes(c.verdict) ? c.verdict : 'Unverifiable',
-          explanation:
-            typeof c.explanation === 'string' && c.explanation.trim()
-              ? c.explanation.trim()
-              : 'Insufficient readable evidence on the back label.',
-        }))
-    : [];
-
-  const supported_count = claims.filter((c) => c.verdict === 'Supported').length;
-  const partially_true_count = claims.filter((c) => c.verdict === 'Partially true').length;
-  const misleading_count = claims.filter((c) => c.verdict === 'Misleading').length;
-  const unverifiable_count = claims.filter((c) => c.verdict === 'Unverifiable').length;
-
-  const ingSec = raw.ingredients_section || {};
-  const roleAllowed = ['Major ingredient', 'Additive', 'Processing ingredient'];
-  const srcAllowed = ['Printed on label', 'Inferred food-science role', 'Unclear'];
-
-  const ingredients = Array.isArray(ingSec.ingredients)
-    ? ingSec.ingredients
-        .filter((i) => i && typeof i === 'object' && typeof i.name === 'string' && i.name.trim())
-        .map((i) => ({
-          name: i.name.trim(),
-          purpose: typeof i.purpose === 'string' && i.purpose.trim() ? i.purpose.trim() : 'Role not specified on label.',
-          purpose_source: srcAllowed.includes(i.purpose_source) ? i.purpose_source : 'Inferred food-science role',
-          category: roleAllowed.includes(i.category) ? i.category : 'Major ingredient',
-        }))
-    : [];
-
-  const preservatives_and_additives = Array.isArray(ingSec.preservatives_and_additives)
-    ? ingSec.preservatives_and_additives
-        .filter((a) => a && typeof a === 'object' && typeof a.name === 'string' && a.name.trim())
-        .map((a) => ({
-          name: a.name.trim(),
-          code: optStr(a.code),
-          category_type: typeof a.category_type === 'string' && a.category_type.trim() ? a.category_type.trim() : 'Additive',
-          purpose: typeof a.purpose === 'string' && a.purpose.trim() ? a.purpose.trim() : 'Used in food formulation.',
-          quantity_disclosed: Boolean(a.quantity_disclosed),
-          disclosed_amount: a.quantity_disclosed ? optStr(a.disclosed_amount) : null,
-          safety_considerations:
-            typeof a.safety_considerations === 'string' && a.safety_considerations.trim()
-              ? a.safety_considerations.trim()
-              : 'Permitted within regulated limits; impact depends on total intake.',
-        }))
-    : [];
-
-  const nutSec = raw.nutrition_section || {};
-  const rawNutRows = Array.isArray(nutSec.rows) ? nutSec.rows : [];
-  const rows = LIE_NUTRITION_ROW_ORDER.map((nutrient) => {
-    const found = rawNutRows.find(
-      (r) => r && typeof r === 'object' && typeof r.nutrient === 'string' && r.nutrient.toLowerCase() === nutrient.toLowerCase()
-    );
-    const amount = optStr(found?.amount) || 'Not Disclosed';
-    const refBasis = optStr(found?.reference_basis) || (amount === 'Not Disclosed' ? 'Not Disclosed' : 'See label');
-    return {
-      nutrient,
-      amount,
-      reference_basis: refBasis,
-      uncertain: Boolean(found?.uncertain),
-    };
-  });
-
-  const attSec = raw.attention_section || {};
-  const attentionItems = Array.isArray(attSec.items)
-    ? attSec.items
-        .filter((i) => i && typeof i === 'object' && typeof i.ingredient === 'string' && i.ingredient.trim())
-        .map((i) => ({
-          ingredient: i.ingredient.trim(),
-          why_attention: typeof i.why_attention === 'string' ? i.why_attention.trim() : '',
-          possible_health_concern: typeof i.possible_health_concern === 'string' ? i.possible_health_concern.trim() : '',
-          evidence_note: typeof i.evidence_note === 'string' ? i.evidence_note.trim() : 'General dietary guidance',
-        }))
-    : [];
-
-  const altSec = raw.alternatives_section || {};
-  const altItems = Array.isArray(altSec.items)
-    ? altSec.items
-        .filter((a) => a && typeof a === 'object' && typeof a.name === 'string' && a.name.trim())
-        .map((a) => ({
-          name: a.name.trim(),
-          why_better: typeof a.why_better === 'string' ? a.why_better.trim() : '',
-          concern_addressed: typeof a.concern_addressed === 'string' ? a.concern_addressed.trim() : '',
-          what_to_check: typeof a.what_to_check === 'string' ? a.what_to_check.trim() : '',
-        }))
-    : [];
-
-  return {
-    source: 'gemini_from_ocr',
-    product_match: {
-      is_match: Boolean(pm.is_match),
-      front_product_name: optStr(pm.front_product_name),
-      back_product_name: optStr(pm.back_product_name),
-      mismatch_reason: optStr(pm.mismatch_reason),
-    },
-    overall_assessment: {
-      product_name: optStr(oa.product_name) || optStr(pm.front_product_name) || 'Scanned Packaged Food',
-      total_claims: claims.length,
-      supported_count,
-      partially_true_count,
-      misleading_count,
-      unverifiable_count,
-      no_claims_detected: Boolean(oa.no_claims_detected) || claims.length === 0,
-      summary_explanation:
-        optStr(oa.summary_explanation) ||
-        (claims.length === 0
-          ? 'No identifiable marketing claims were detected on the front packaging.'
-          : `Evaluated ${claims.length} front-pack claims against back-pack ingredients and nutrition values.`),
-    },
-    claims,
-    ingredients_section: {
-      ingredients,
-      preservatives_and_additives,
-      absence_note:
-        optStr(ingSec.absence_note) ||
-        'Only ingredients and additives legible in the scanned label text are listed.',
-    },
-    nutrition_section: {
-      serving_size: optStr(nutSec.serving_size),
-      servings_per_pack: optStr(nutSec.servings_per_pack),
-      rows,
-    },
-    attention_section: {
-      items: attentionItems,
-      all_clear_note: optStr(attSec.all_clear_note),
-    },
-    alternatives_section: {
-      items: altItems,
-    },
-    allergens_detected: strArray(raw.allergens_detected),
-    ocr_warnings: strArray(raw.ocr_warnings),
-    guidance_disclaimer:
-      optStr(raw.guidance_disclaimer) ||
-      'Claim comparison is based strictly on legible front and back packaging text. Not medical or legal advice.',
-  };
-}
-
 function parseModelJson(rawText) {
-  const cleaned = String(rawText || '')
-    .replace(/^\uFEFF/, '')
+  const cleaned = rawText
     .trim()
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
-
-  const tryParse = (candidate) => {
-    try {
-      return JSON.parse(candidate);
-    } catch {
-      // Strip trailing commas before closing brackets/braces if model emitted minor JSON quirk
-      const noTrailingCommas = candidate.replace(/,\s*([}\]])/g, '$1');
-      return JSON.parse(noTrailingCommas);
-    }
-  };
-
   try {
-    return tryParse(cleaned);
+    return JSON.parse(cleaned);
   } catch {
     const firstBrace = cleaned.indexOf('{');
     const lastBrace = cleaned.lastIndexOf('}');
     if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return tryParse(cleaned.slice(firstBrace, lastBrace + 1));
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
     }
     throw new SyntaxError('Invalid JSON returned by model');
   }
-}
-
-function extractGeminiResponseInfo(response) {
-  const candidates = Array.isArray(response?.candidates) ? response.candidates : [];
-  const primaryCandidate = candidates[0] || null;
-  const finishReason = primaryCandidate?.finishReason ?? null;
-  const blockReason = response?.promptFeedback?.blockReason ?? null;
-  const safetyRatings = Array.isArray(primaryCandidate?.safetyRatings)
-    ? primaryCandidate.safetyRatings.map((r) => ({
-        category: r?.category,
-        probability: r?.probability,
-        blocked: r?.blocked,
-      }))
-    : [];
-
-  let text = typeof response?.text === 'string' ? response.text.trim() : '';
-  if (!text && Array.isArray(primaryCandidate?.content?.parts)) {
-    text = primaryCandidate.content.parts
-      .filter((p) => p && !p.thought && typeof p.text === 'string')
-      .map((p) => p.text)
-      .join('\n')
-      .trim();
-  }
-
-  return {
-    candidateCount: candidates.length,
-    finishReason,
-    blockReason,
-    safetyRatings,
-    text,
-  };
 }
 
 function isTransientGeminiError(err) {
   if (err instanceof SyntaxError) return true;
   const errObj = err && typeof err === 'object' ? err : {};
   if (
+    errObj.status === 429 ||
     errObj.status === 500 ||
     errObj.status === 502 ||
     errObj.status === 503 ||
@@ -1330,76 +373,14 @@ function isTransientGeminiError(err) {
     msg.includes('503') ||
     msg.includes('unavailable') ||
     msg.includes('high demand') ||
+    msg.includes('429') ||
+    msg.includes('resource_exhausted') ||
     msg.includes('schema') ||
     msg.includes('empty response') ||
     msg.includes('fetch failed') ||
     msg.includes('econnreset') ||
     msg.includes('etimedout')
   );
-}
-
-function parseRetryAfterMs(err) {
-  const errObj = err && typeof err === 'object' ? err : {};
-  const headers = errObj.headers || errObj.response?.headers;
-  if (headers) {
-    const rawHeader =
-      typeof headers.get === 'function'
-        ? headers.get('retry-after') || headers.get('Retry-After')
-        : headers['retry-after'] || headers['Retry-After'];
-    if (rawHeader) {
-      const secs = Number(rawHeader);
-      if (Number.isFinite(secs) && secs > 0) return Math.round(secs * 1000);
-      const dateMs = Date.parse(String(rawHeader));
-      if (Number.isFinite(dateMs) && dateMs > Date.now()) return dateMs - Date.now();
-    }
-  }
-
-  const msg = err instanceof Error ? err.message : String(err);
-  const retryInMatch = msg.match(/retry\s+in\s+([0-9]+(?:\.[0-9]+)?)\s*(ms|s|sec|seconds|m|min)/i);
-  if (retryInMatch) {
-    const val = Number(retryInMatch[1]);
-    const unit = retryInMatch[2].toLowerCase();
-    if (Number.isFinite(val) && val > 0) {
-      if (unit === 'ms') return Math.round(val);
-      if (unit.startsWith('m')) return Math.round(val * 60_000);
-      return Math.round(val * 1000);
-    }
-  }
-  const retryDelayMatch = msg.match(/"retryDelay"\s*:\s*"([0-9]+(?:\.[0-9]+)?)s"/i);
-  if (retryDelayMatch) {
-    const val = Number(retryDelayMatch[1]);
-    if (Number.isFinite(val) && val > 0) return Math.round(val * 1000);
-  }
-  return null;
-}
-
-function classifyQuotaError(err) {
-  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  const retryAfterMs = parseRetryAfterMs(err);
-
-  const isDailyOrPlanExhausted =
-    msg.includes('limit: 0') ||
-    msg.includes('perday') ||
-    msg.includes('per_day') ||
-    msg.includes('requests_per_day') ||
-    msg.includes('daily') ||
-    msg.includes('billing') ||
-    msg.includes('free_tier_requests') ||
-    msg.includes('check your plan');
-
-  const isPerMinuteRateLimit =
-    !isDailyOrPlanExhausted &&
-    (msg.includes('perminute') ||
-      msg.includes('per_minute') ||
-      msg.includes('rpm') ||
-      msg.includes('tpm') ||
-      retryAfterMs !== null);
-
-  return {
-    isDailyOrPlanExhausted,
-    isPerMinuteRateLimit,
-    retryAfterMs,
-  };
 }
 
 function sleep(ms) {
@@ -1425,194 +406,118 @@ function withTimeout(promise, ms, label) {
 }
 
 let lastGeminiAttempts = [];
-const modelCooldowns = {
-  [PRIMARY_MODEL]: 0,
-  [FALLBACK_MODEL]: 0,
-};
-
-function setModelCooldown(model, ms) {
-  const clamped = Math.max(15_000, Math.min(ms, 10 * 60_000));
-  modelCooldowns[model] = Math.max(modelCooldowns[model] || 0, Date.now() + clamped);
-}
+let primaryCooldownUntil = 0;
 
 async function generateJsonWithResilience(ai, params) {
-  const timeoutMs = params.timeoutMs ?? 22000;
-  const now = Date.now();
-  const primaryInCooldown = now < (modelCooldowns[PRIMARY_MODEL] || 0);
-  const fallbackInCooldown = now < (modelCooldowns[FALLBACK_MODEL] || 0);
-
-  // Build a minimal, quota-conscious execution plan:
-  // Never make more than 1 attempt per model unless a short temporary retry (<4s) is explicitly requested.
-  const candidateModels = [];
-  if (!primaryInCooldown) {
-    candidateModels.push({ model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW });
-  }
-  if (!fallbackInCooldown) {
-    candidateModels.push({ model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL });
-  }
-  // If both cooled down, try the one whose cooldown expires earliest (single probe)
-  if (candidateModels.length === 0) {
-    const earliest =
-      (modelCooldowns[PRIMARY_MODEL] || 0) <= (modelCooldowns[FALLBACK_MODEL] || 0)
-        ? { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW }
-        : { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL };
-    candidateModels.push(earliest);
-  }
+  const timeoutMs = params.timeoutMs ?? 12000;
+  const primaryInCooldown = Date.now() < primaryCooldownUntil;
+  const plan = primaryInCooldown
+    ? [
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 1200 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 2200 },
+      ]
+    : [
+        { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 1200 },
+        { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 2200 },
+      ];
 
   const attempts = [];
   let lastError = null;
-  let last429Error = null;
+  let primary429Error = null;
 
-  for (let i = 0; i < candidateModels.length; i += 1) {
-    const step = candidateModels[i];
-    const maxAttemptsForModel = 2; // at most 1 retry per model for brief transient glitches
+  for (const step of plan) {
+    if (step.delayMs > 0) {
+      await sleep(step.delayMs);
+    }
+    const t0 = Date.now();
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: step.model,
+          contents: params.contents,
+          config: {
+            systemInstruction: params.systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: params.responseSchema,
+            thinkingConfig: { thinkingLevel: step.thinkingLevel },
+          },
+        }),
+        timeoutMs,
+        step.model
+      );
 
-    for (let attempt = 0; attempt < maxAttemptsForModel; attempt += 1) {
-      if (attempt > 0) {
-        // Exponential backoff capped at 3s
-        const backoffMs = Math.min(3000, 1000 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 250));
-        await sleep(backoffMs);
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        throw new Error('Model returned an empty response.');
       }
+      const parsedJson = parseModelJson(rawText);
+      if (!params.validator(parsedJson)) {
+        throw new Error('Model returned JSON outside expected schema.');
+      }
+      if (step.model === PRIMARY_MODEL) {
+        primaryCooldownUntil = 0;
+      }
+      attempts.push({ model: step.model, ok: true, status: 200, ms: Date.now() - t0 });
+      lastGeminiAttempts = attempts;
+      return parsedJson;
+    } catch (err) {
+      lastError = err;
+      const errObj = err && typeof err === 'object' ? err : {};
+      const msg = err instanceof Error ? err.message : String(err);
+      const lower = msg.toLowerCase();
+      const is429 =
+        errObj.status === 429 ||
+        lower.includes('429') ||
+        lower.includes('resource_exhausted') ||
+        lower.includes('quota');
+      if (
+        step.model === PRIMARY_MODEL &&
+        (is429 ||
+          errObj.status === 503 ||
+          lower.includes('503') ||
+          lower.includes('unavailable') ||
+          lower.includes('high demand') ||
+          lower.includes('timed out'))
+      ) {
+        primaryCooldownUntil = Date.now() + 60_000;
+      }
+      if (step.model === PRIMARY_MODEL && is429) {
+        primary429Error = err;
+      }
+      attempts.push({
+        model: step.model,
+        ok: false,
+        status: typeof errObj.status === 'number' ? errObj.status : undefined,
+        ms: Date.now() - t0,
+        error: sanitizeErrorText(msg).slice(0, 160),
+      });
+      lastGeminiAttempts = attempts;
 
-      const t0 = Date.now();
-      try {
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: step.model,
-            contents: params.contents,
-            config: {
-              systemInstruction: params.systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: params.responseSchema,
-              thinkingConfig: { thinkingLevel: step.thinkingLevel },
-            },
-          }),
-          timeoutMs,
-          step.model
-        );
-
-        const info = extractGeminiResponseInfo(response);
-        console.info('[SmartPack Gemini Inspection]', {
-          model: step.model,
-          candidateCount: info.candidateCount,
-          finishReason: info.finishReason,
-          blockReason: info.blockReason,
-          textLength: info.text.length,
-        });
-
-        if (info.blockReason) {
-          throw new Error(`Model blocked prompt (${info.blockReason}).`);
-        }
-        if (info.candidateCount === 0 || !info.text) {
-          throw new Error(
-            `Model returned an empty response (candidates=${info.candidateCount}, finishReason=${info.finishReason || 'none'}).`
-          );
-        }
-
-        const parsedJson = parseModelJson(info.text);
-        if (!params.validator(parsedJson)) {
-          console.warn('[SmartPack Gemini SchemaMismatch]', {
-            model: step.model,
-            finishReason: info.finishReason,
-            keys: parsedJson && typeof parsedJson === 'object' ? Object.keys(parsedJson) : typeof parsedJson,
-          });
-          throw new Error('Model returned JSON outside expected schema.');
-        }
-
-        modelCooldowns[step.model] = 0;
-        attempts.push({ model: step.model, ok: true, status: 200, ms: Date.now() - t0 });
-        lastGeminiAttempts = attempts;
-        return parsedJson;
-      } catch (err) {
-        lastError = err;
-        const errObj = err && typeof err === 'object' ? err : {};
-        const msg = err instanceof Error ? err.message : String(err);
-        const lower = msg.toLowerCase();
-        const is429 =
-          errObj.status === 429 ||
-          lower.includes('429') ||
-          lower.includes('resource_exhausted') ||
-          lower.includes('quota');
-
-        attempts.push({
-          model: step.model,
-          ok: false,
-          status: typeof errObj.status === 'number' ? errObj.status : is429 ? 429 : undefined,
-          ms: Date.now() - t0,
-          error: sanitizeErrorText(msg).slice(0, 220),
-        });
-        lastGeminiAttempts = attempts;
-
-        // Auth / bad request errors should fail immediately without retrying or switching models
-        if (
-          errObj.status === 400 ||
-          errObj.status === 401 ||
-          errObj.status === 403 ||
-          lower.includes('api_key_invalid') ||
-          lower.includes('permission_denied')
-        ) {
-          throw err;
-        }
-
-        if (is429) {
-          last429Error = err;
-          const quotaInfo = classifyQuotaError(err);
-          if (quotaInfo.isDailyOrPlanExhausted) {
-            // Daily/plan quota exhausted: cool down this model for 5 minutes and do NOT retry it
-            setModelCooldown(step.model, 5 * 60_000);
-            break;
-          }
-          const retryMs = quotaInfo.retryAfterMs ?? 60_000;
-          if (attempt === 0 && retryMs <= 3500) {
-            // Brief RPM hiccup with short Retry-After: respect delay and retry once
-            await sleep(retryMs + 200);
-            continue;
-          }
-          // Otherwise cool down this model and move to fallback (if any) without burning quota
-          setModelCooldown(step.model, retryMs);
-          break;
-        }
-
-        const is404 = errObj.status === 404 || lower.includes('404') || lower.includes('not_found');
-        if (is404) {
-          setModelCooldown(step.model, 10 * 60_000);
-          break;
-        }
-
-        const is503 =
-          errObj.status === 503 || lower.includes('503') || lower.includes('high demand') || lower.includes('unavailable');
-        if (is503) {
-          setModelCooldown(step.model, 30_000);
-          // Only retry 503 on the SAME model if there is no fallback model left to try
-          if (attempt === 0 && i === candidateModels.length - 1) {
-            continue;
-          }
-          break;
-        }
-
-        const isTimeout = lower.includes('timed out');
-        if (attempt === 0 && (isTimeout || isTransientGeminiError(err))) {
-          continue;
-        }
+      if (step.model === FALLBACK_MODEL && is429) {
         break;
       }
+
+      const isTimeout = lower.includes('timed out');
+      if (isTimeout || isTransientGeminiError(err)) {
+        continue;
+      }
+      throw err;
     }
   }
-
-  // Prefer the most recent error if fallback failed with a clearer status (e.g. 503),
-  // unless all attempted models hit 429.
-  throw lastError ?? last429Error;
+  throw primary429Error ?? lastError;
 }
 
 let lastGeminiDiagnostic = null;
 
 function sanitizeErrorText(text) {
-  return String(text || '')
-    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
-    .slice(0, 900);
+  return text.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]').slice(0, 300);
 }
 
 function mapGeminiError(err) {
+  console.error('[SmartPack Gemini Error]', err);
   const errObj = err && typeof err === 'object' ? err : {};
   const errStatus = typeof errObj.status === 'number' ? errObj.status : undefined;
   const raw = err instanceof Error ? err.message : String(err);
@@ -1623,7 +528,6 @@ function mapGeminiError(err) {
       ? ` (${String(errObj.cause)})`
       : '';
   const combined = sanitizeErrorText(`${raw}${causeMsg}`);
-  console.error('[SmartPack Gemini Error]', { status: errStatus, message: combined });
   lastGeminiDiagnostic = {
     status: errStatus,
     message: combined,
@@ -1637,29 +541,11 @@ function mapGeminiError(err) {
     lower.includes('resource_exhausted') ||
     lower.includes('quota')
   ) {
-    const quotaInfo = classifyQuotaError(err);
-    const retryAfterSeconds = quotaInfo.retryAfterMs
-      ? Math.max(5, Math.ceil(quotaInfo.retryAfterMs / 1000))
-      : undefined;
-
-    if (quotaInfo.isDailyOrPlanExhausted) {
-      return {
-        status: 429,
-        code: 'QUOTA_EXCEEDED',
-        retryAfterSeconds,
-        message:
-          'Daily or free-tier API quota for this Gemini project is exhausted. Please check billing/plan limits or set a billing-enabled GEMINI_API_KEY in Settings > Secrets.',
-        detail: combined,
-      };
-    }
-
     return {
       status: 429,
-      code: 'RATE_LIMITED',
-      retryAfterSeconds: retryAfterSeconds ?? 30,
-      message: `Temporary Gemini rate limit reached (RPM/TPM). Please wait ${
-        retryAfterSeconds ?? 30
-      } seconds and tap Retry — your uploaded image is still ready.`,
+      code: 'QUOTA_EXCEEDED',
+      message:
+        'Gemini API free-tier rate limit or quota reached. Please wait 30–60 seconds to retry, or configure a billing-enabled API key in Settings > Secrets.',
       detail: combined,
     };
   }
@@ -1676,7 +562,7 @@ function mapGeminiError(err) {
     return {
       status: 401,
       code: 'API_KEY_ERROR',
-      message: 'Gemini API key is invalid or unauthorized in Settings > Secrets. Please verify your GEMINI_API_KEY.',
+      message: 'Gemini API key is invalid or unauthorized in Settings > Secrets. Please verify your key.',
       detail: combined,
     };
   }
@@ -1684,7 +570,7 @@ function mapGeminiError(err) {
     return {
       status: 500,
       code: 'MODEL_UNAVAILABLE',
-      message: 'The configured Gemini vision model was not found or is unavailable for this API key. Please retry or try the built-in sample labels.',
+      message: 'The vision model could not be reached. Please retry or try the built-in sample labels.',
       detail: combined,
     };
   }
@@ -1692,7 +578,7 @@ function mapGeminiError(err) {
     return {
       status: 400,
       code: 'BAD_IMAGE_REQUEST',
-      message: 'Could not process this image format. Please try again with a clear JPEG or PNG label photo.',
+      message: 'Could not process this request format. Please try again with a clear JPEG/PNG label photo.',
       detail: combined,
     };
   }
@@ -1703,17 +589,9 @@ function mapGeminiError(err) {
     lower.includes('high demand')
   ) {
     return {
-      status: 503,
+      status: 500,
       code: 'MODEL_BUSY',
-      message: 'Gemini servers are temporarily experiencing high demand. Your photo is preserved — please wait a few seconds and tap Retry.',
-      detail: combined,
-    };
-  }
-  if (lower.includes('timed out')) {
-    return {
-      status: 504,
-      code: 'TIMEOUT',
-      message: 'Image analysis timed out. Your photo is preserved — tap Retry to try again.',
+      message: 'The AI service is temporarily experiencing high demand. Please retry in a few seconds.',
       detail: combined,
     };
   }
@@ -1721,14 +599,14 @@ function mapGeminiError(err) {
     return {
       status: 500,
       code: 'MODEL_OUTPUT_INVALID',
-      message: 'The AI returned an incomplete response. Your photo is preserved — please tap Retry.',
+      message: 'The AI returned an incomplete response. Please tap retry.',
       detail: combined,
     };
   }
   return {
     status: 500,
     code: 'ANALYSIS_FAILED',
-    message: 'Could not analyze this label right now. Please tap Retry or try a sample label.',
+    message: 'Could not analyze this label right now. Please retry or try a sample label.',
     detail: combined,
   };
 }
@@ -1838,7 +716,7 @@ app.post('/api/scan-label', async (req, res) => {
       ),
       responseSchema: scanSchema,
       validator: isValidScanPayload,
-      timeoutMs: 22000,
+      timeoutMs: 11000,
     });
 
     if (parsedJson.image_readable === false) {
@@ -1867,87 +745,7 @@ app.post('/api/scan-label', async (req, res) => {
     return res.json(cleanResult);
   } catch (err) {
     const mapped = mapGeminiError(err);
-    if (mapped.retryAfterSeconds) {
-      res.setHeader('Retry-After', String(mapped.retryAfterSeconds));
-    }
-    return res.status(mapped.status).json({
-      error: mapped.code,
-      message: mapped.message,
-      retryAfterSeconds: mapped.retryAfterSeconds,
-    });
-  }
-});
-
-app.post('/api/analyze-ocr-text', async (req, res) => {
-  const ai = getAiClient();
-  if (!ai) {
-    return res.status(500).json({
-      error: 'API_KEY_MISSING',
-      message:
-        'Gemini API key is not configured on the server. Your OCR-extracted text and offline report remain available locally.',
-    });
-  }
-
-  const { ocrText, sections = null, profiles = [], language = 'English' } = req.body ?? {};
-  const cleanOcrText = typeof ocrText === 'string' ? ocrText.trim().slice(0, 25000) : '';
-  if (cleanOcrText.length < 3) {
-    return res.status(400).json({
-      error: 'INVALID_OCR_TEXT',
-      message: 'Please extract or enter readable food label text before requesting AI analysis.',
-    });
-  }
-
-  const sectionSummary =
-    sections && typeof sections === 'object'
-      ? JSON.stringify(sections).slice(0, 8000)
-      : 'None';
-
-  const prompt = [
-    'Perform a structured Food Health Analysis of the following OCR-extracted packaged food label text.',
-    'Do NOT invent missing numbers or ingredient quantities; return null when unavailable or unclear.',
-    `OCR RAW TEXT:\n"""\n${cleanOcrText}\n"""`,
-    `PRE-PARSED OCR SECTIONS:\n${sectionSummary}`,
-    'Produce:',
-    '- overall_assessment: product_name, assessment ("Good everyday option", "Better consumed occasionally", or "Consider a healthier alternative"), nutritional_observations, ingredient_concerns, positive_aspects, and uncertain_ocr_warnings.',
-    '- ingredients_section: A. ingredients[] (exact printed name, known purpose, purpose_source, category) and B. preservatives_and_additives[] (name, E/INS code if identifiable, category_type, purpose, quantity_disclosed, disclosed_amount, non-alarmist evidence-based safety_considerations).',
-    '- nutrition_section: serving_size, servings_per_pack, primary_basis, and all 10 standard rows (Energy, Total Fat, Saturated Fat, Trans Fat, Carbohydrates, Total Sugar, Added Sugar, Protein, Sodium, Dietary Fibre) keeping Per 100 g, Per serving, and Per package strictly separate with original units (null when absent).',
-    '- attention_section: Ingredients That Need Attention table rows (ingredient, why_attention, depends_on, possible_health_concern, evidence_level, evidence_reference).',
-    '- alternatives_section: Practical, affordable Better Alternatives (name, why_better, concern_addressed, what_to_check, replacement_type).',
-  ].join('\n\n');
-
-  try {
-    const parsedJson = await generateJsonWithResilience(ai, {
-      contents: prompt,
-      systemInstruction: buildFoodHealthSystemInstruction(
-        Array.isArray(profiles) ? profiles : [],
-        typeof language === 'string' ? language : 'English'
-      ),
-      responseSchema: foodHealthReportSchema,
-      validator: isValidFoodHealthPayload,
-      timeoutMs: 24000,
-    });
-
-    if (parsedJson.image_readable === false) {
-      return res.status(422).json({
-        error: 'UNREADABLE_IMAGE',
-        message:
-          typeof parsedJson.unreadable_reason === 'string' && parsedJson.unreadable_reason
-            ? parsedJson.unreadable_reason
-            : 'The extracted OCR text does not appear to contain enough food label information.',
-      });
-    }
-
-    return res.json(normalizeFoodHealthReport(parsedJson));
-  } catch (err) {
-    const mapped = mapGeminiError(err);
-    if (mapped.retryAfterSeconds) {
-      res.setHeader('Retry-After', String(mapped.retryAfterSeconds));
-    }
-    return res.status(mapped.status).json({
-      error: mapped.code,
-      message: mapped.message,
-      retryAfterSeconds: mapped.retryAfterSeconds,
-    });
+    return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
   }
 });
 
@@ -1995,7 +793,7 @@ app.post('/api/lie-detector', async (req, res) => {
       ),
       responseSchema: lieDetectorSchema,
       validator: isValidLiePayload,
-      timeoutMs: 25000,
+      timeoutMs: 14000,
     });
 
     if (parsedJson.image_readable === false) {
@@ -2012,166 +810,7 @@ app.post('/api/lie-detector', async (req, res) => {
     return res.json(cleanResult);
   } catch (err) {
     const mapped = mapGeminiError(err);
-    if (mapped.retryAfterSeconds) {
-      res.setHeader('Retry-After', String(mapped.retryAfterSeconds));
-    }
-    return res.status(mapped.status).json({
-      error: mapped.code,
-      message: mapped.message,
-      retryAfterSeconds: mapped.retryAfterSeconds,
-    });
-  }
-});
-
-app.post('/api/verify-product-match', async (req, res) => {
-  const ai = getAiClient();
-  if (!ai) {
-    return res.status(500).json({
-      error: 'API_KEY_MISSING',
-      message:
-        'Gemini API key is not configured on the server. Using local OCR product matching.',
-    });
-  }
-
-  const {
-    frontImage,
-    backImage,
-    frontOcrText = '',
-    backOcrText = '',
-  } = req.body ?? {};
-
-  const parsedFront = parseDataUrl(frontImage);
-  const parsedBack = parseDataUrl(backImage);
-  if (!parsedFront || !parsedBack) {
-    return res.status(400).json({
-      error: 'INVALID_IMAGE',
-      message: 'Both front and back packaging images are required for multimodal product verification.',
-    });
-  }
-
-  const cleanFrontOcr = typeof frontOcrText === 'string' ? frontOcrText.trim().slice(0, 6000) : '';
-  const cleanBackOcr = typeof backOcrText === 'string' ? backOcrText.trim().slice(0, 8000) : '';
-
-  const prompt = [
-    'Image 1 is the FRONT of a food package. Image 2 is the BACK of a food package.',
-    `FRONT OCR TEXT (may contain stylized-font artifacts):\n"""\n${cleanFrontOcr || '(none)'}\n"""`,
-    `BACK OCR TEXT (may contain trademark/manufacturing boilerplate):\n"""\n${cleanBackOcr || '(none)'}\n"""`,
-    'Identify brand_name, product_name, variant, category, recognizable_logos, and packaging_text for each side, ignoring trademark/copyright/manufacturing boilerplate as the product_name. Then classify the match into MATCH_CONFIRMED, POSSIBLE_MATCH, MISMATCH_CONFIRMED, or INSUFFICIENT_INFORMATION.',
-  ].join('\n\n');
-
-  try {
-    const parsedJson = await generateJsonWithResilience(ai, {
-      contents: {
-        parts: [
-          { inlineData: { mimeType: parsedFront.mimeType, data: parsedFront.data } },
-          { inlineData: { mimeType: parsedBack.mimeType, data: parsedBack.data } },
-          { text: prompt },
-        ],
-      },
-      systemInstruction: buildVerifyProductMatchInstruction(),
-      responseSchema: verifyProductMatchSchema,
-      validator: isValidProductVerifyPayload,
-      timeoutMs: 22000,
-    });
-
-    return res.json(normalizeProductVerifyPayload(parsedJson));
-  } catch (err) {
-    const mapped = mapGeminiError(err);
-    if (mapped.retryAfterSeconds) {
-      res.setHeader('Retry-After', String(mapped.retryAfterSeconds));
-    }
-    return res.status(mapped.status).json({
-      error: mapped.code,
-      message: mapped.message,
-      retryAfterSeconds: mapped.retryAfterSeconds,
-    });
-  }
-});
-
-app.post('/api/lie-detector-ocr', async (req, res) => {
-  const ai = getAiClient();
-  if (!ai) {
-    return res.status(500).json({
-      error: 'API_KEY_MISSING',
-      message:
-        'Gemini API key is not configured on the server. Your offline OCR verification report remains available locally.',
-    });
-  }
-
-  const {
-    frontOcrText,
-    backOcrText,
-    frontParsed = null,
-    backSections = null,
-    verifiedIdentity = null,
-    manualConfirmed = false,
-    profiles = [],
-    language = 'English',
-  } = req.body ?? {};
-
-  const cleanFront = typeof frontOcrText === 'string' ? frontOcrText.trim().slice(0, 12000) : '';
-  const cleanBack = typeof backOcrText === 'string' ? backOcrText.trim().slice(0, 18000) : '';
-
-  if (cleanFront.length < 3 || cleanBack.length < 5) {
-    return res.status(400).json({
-      error: 'INVALID_OCR_TEXT',
-      message:
-        'Readable OCR text from both the Front of Pack and Back of Pack photos is required before running AI claim verification.',
-    });
-  }
-
-  const frontSummary =
-    frontParsed && typeof frontParsed === 'object'
-      ? JSON.stringify(frontParsed).slice(0, 4000)
-      : 'None';
-  const backSummary =
-    backSections && typeof backSections === 'object'
-      ? JSON.stringify(backSections).slice(0, 6000)
-      : 'None';
-  const identitySummary =
-    verifiedIdentity && typeof verifiedIdentity === 'object'
-      ? JSON.stringify(verifiedIdentity).slice(0, 3000)
-      : 'None';
-
-  const prompt = [
-    'Verify the marketing claims from the FRONT of a food package against the ingredients and nutrition table on the BACK of the package.',
-    `FRONT OF PACK OCR TEXT:\n"""\n${cleanFront}\n"""`,
-    `FRONT PRE-PARSED CLAIMS & PRODUCT INFO:\n${frontSummary}`,
-    `BACK OF PACK OCR TEXT:\n"""\n${cleanBack}\n"""`,
-    `BACK PRE-PARSED INGREDIENTS & NUTRITION:\n${backSummary}`,
-    `IDENTIFIED PRODUCT METADATA:\n${identitySummary}`,
-    'Instructions:',
-    '1. Verify whether both sides belong to the same product (product_match). Ignore legal/trademark/manufacturing boilerplate ("is a trademark of...", "Manufactured by...") as product names.',
-    '2. Perform claim-by-claim verification for every front-pack claim (Supported, Partially true, Misleading, or Unverifiable).',
-    '3. Extract complete ingredients list and detected preservatives/additives (with E/INS code, purpose, safety considerations, quantity disclosed).',
-    '4. Build the 10-row Nutritional Analysis table preserving exact printed units and reference basis (Per 100 g / Per serving), marking unavailable nutrients as "Not Disclosed".',
-    '5. Populate "Ingredients That Need Attention" and practical "Better Alternatives" relevant to this product.',
-  ].join('\n\n');
-
-  try {
-    const parsedJson = await generateJsonWithResilience(ai, {
-      contents: prompt,
-      systemInstruction: buildLieDetectorAuditSystemInstruction(
-        Array.isArray(profiles) ? profiles : [],
-        typeof language === 'string' ? language : 'English',
-        Boolean(manualConfirmed)
-      ),
-      responseSchema: lieDetectorAuditSchema,
-      validator: isValidLieDetectorAuditPayload,
-      timeoutMs: 25000,
-    });
-
-    return res.json(normalizeLieDetectorAuditReport(parsedJson));
-  } catch (err) {
-    const mapped = mapGeminiError(err);
-    if (mapped.retryAfterSeconds) {
-      res.setHeader('Retry-After', String(mapped.retryAfterSeconds));
-    }
-    return res.status(mapped.status).json({
-      error: mapped.code,
-      message: mapped.message,
-      retryAfterSeconds: mapped.retryAfterSeconds,
-    });
+    return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
   }
 });
 
@@ -2245,19 +884,11 @@ app.post('/api/personal-alternatives', async (req, res) => {
       systemInstruction: buildSystemInstruction(safeProfiles, safeLang),
       responseSchema: personalAlternativesSchema,
       validator: isValidPersonalAlternativesPayload,
-      timeoutMs: 18000,
     });
     return res.json(parsedJson);
   } catch (err) {
     const mapped = mapGeminiError(err);
-    if (mapped.retryAfterSeconds) {
-      res.setHeader('Retry-After', String(mapped.retryAfterSeconds));
-    }
-    return res.status(mapped.status).json({
-      error: mapped.code,
-      message: mapped.message,
-      retryAfterSeconds: mapped.retryAfterSeconds,
-    });
+    return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
   }
 });
 

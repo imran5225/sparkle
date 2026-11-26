@@ -18,7 +18,7 @@ export async function compressImageFile(file: File | Blob): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('This file does not appear to be a valid image (try JPEG or PNG).'));
       img.onload = () => {
-        const maxDim = 1280;
+        const maxDim = 1800;
         let { width, height } = img;
         if (width < 40 || height < 40) {
           reject(new Error('Image resolution is too small to read a food label.'));
@@ -41,12 +41,12 @@ export async function compressImageFile(file: File | Blob): Promise<string> {
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
 
-        let compressed = canvas.toDataURL('image/jpeg', 0.8);
-        if (compressed.length > 750_000) {
-          compressed = canvas.toDataURL('image/jpeg', 0.68);
+        let compressed = canvas.toDataURL('image/jpeg', 0.88);
+        if (compressed.length > 1_600_000) {
+          compressed = canvas.toDataURL('image/jpeg', 0.76);
         }
-        if (compressed.length > 1_000_000) {
-          compressed = canvas.toDataURL('image/jpeg', 0.58);
+        if (compressed.length > 1_800_000) {
+          compressed = canvas.toDataURL('image/jpeg', 0.65);
         }
         resolve(compressed);
       };
