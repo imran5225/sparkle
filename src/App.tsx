@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
-  AlertTriangle,
   Camera,
   Check,
   Contrast,
@@ -54,7 +53,7 @@ export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [guestMode, setGuestMode] = useState(false);
-  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const [asyncError, setAsyncError] = useState<Error | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [language, setLanguage] = useState<AppLanguage>(() => {
@@ -66,12 +65,7 @@ export function App() {
       const raw = localStorage.getItem(STORAGE_PROFILES_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          const valid = parsed.filter((item): item is HealthProfileOption =>
-            PROFILE_OPTIONS.includes(item as HealthProfileOption)
-          );
-          if (valid.length > 0) return valid.slice(0, 8);
-        }
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {
       // ignore storage errors
@@ -104,24 +98,13 @@ export function App() {
   const [compareLeft, setCompareLeft] = useState<ScanResult | null>(null);
   const [dailyTracking, setDailyTracking] = useState<DailyTrackingData | null>(null);
 
-  const handleSyncError = (err: unknown) => {
-    console.warn('[SmartPack Cloud Sync Warning]', err);
-    const raw = err instanceof Error ? err.message : String(err);
-    if (raw.toLowerCase().includes('permission')) {
-      setSyncWarning(
-        'Signed in with Google, but cloud sync permissions are restricted for this database. Your scans still work and save locally on this device.'
-      );
-    } else {
-      setSyncWarning(
-        'Cloud sync is temporarily unavailable. Your scans and profile continue working locally.'
-      );
-    }
-  };
+  if (asyncError) {
+    throw asyncError;
+  }
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
-      setSyncWarning(null);
       if (!firebaseUser) {
         setDailyTracking(null);
       }
@@ -135,7 +118,9 @@ export function App() {
     let seeded = false;
     const todayKey = getTodayDateKey();
 
-    void ensureDailyTrackingInitialized(user.uid, todayKey).catch(handleSyncError);
+    void ensureDailyTrackingInitialized(user.uid, todayKey).catch((err) => {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    });
 
     const unsubPrefs = subscribeUserPreferences(
       user.uid,
@@ -145,10 +130,12 @@ export function App() {
           setLanguage(prefs.language);
         } else if (!seeded) {
           seeded = true;
-          void syncUserPreferences(user, profiles, language).catch(handleSyncError);
+          void syncUserPreferences(user, profiles, language).catch((err) => {
+            setAsyncError(err instanceof Error ? err : new Error(String(err)));
+          });
         }
       },
-      handleSyncError
+      (err) => setAsyncError(err)
     );
 
     const unsubScans = subscribeUserScans(
@@ -156,7 +143,7 @@ export function App() {
       (cloudHistory) => {
         setHistory(cloudHistory);
       },
-      handleSyncError
+      (err) => setAsyncError(err)
     );
 
     const unsubDaily = subscribeDailyTracking(
@@ -165,7 +152,7 @@ export function App() {
       (tracking) => {
         setDailyTracking(tracking);
       },
-      handleSyncError
+      (err) => setAsyncError(err)
     );
 
     return () => {
@@ -196,7 +183,9 @@ export function App() {
   const handleLanguageChange = (nextLang: AppLanguage) => {
     setLanguage(nextLang);
     if (user) {
-      void syncUserPreferences(user, profiles, nextLang).catch(handleSyncError);
+      void syncUserPreferences(user, profiles, nextLang).catch((err) => {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      });
     }
   };
 
@@ -215,7 +204,9 @@ export function App() {
         }
       }
       if (user) {
-        void syncUserPreferences(user, next, language).catch(handleSyncError);
+        void syncUserPreferences(user, next, language).catch((err) => {
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        });
       }
       return next;
     });
@@ -243,7 +234,9 @@ export function App() {
         profiles,
         language,
         getTodayDateKey()
-      ).catch(handleSyncError);
+      ).catch((err) => {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      });
     }
   };
 
@@ -437,24 +430,6 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-24 md:pb-10">
-        {syncWarning && (
-          <div
-            role="status"
-            className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex flex-wrap items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
-              <span>{syncWarning}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSyncWarning(null)}
-              className="text-xs font-bold text-amber-900 underline underline-offset-2"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
         {activeTab === 'home' && (
           <div className="space-y-8">
             {/* Hero + Language Toggle */}
@@ -754,9 +729,9 @@ export function App() {
               const ids = history.map((h) => h.id);
               setHistory([]);
               if (user) {
-                void clearUserScansInFirestore(user.uid, ids, getTodayDateKey()).catch(
-                  handleSyncError
-                );
+                void clearUserScansInFirestore(user.uid, ids, getTodayDateKey()).catch((err) => {
+                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                });
               }
             }}
             onGoScan={() => {

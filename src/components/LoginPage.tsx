@@ -44,41 +44,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
     try {
       await signInWithGoogle();
     } catch (err: unknown) {
-      console.error('[SmartPack Google Sign-In Error]', err);
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code: unknown }).code)
           : '';
-      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setErrorMsg('Sign-in popup was closed before completing. Click below to try again.');
+        setErrorMsg('Sign-in popup was closed. Click below to try again.');
       } else if (code === 'auth/popup-blocked') {
-        setErrorMsg(
-          'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.'
-        );
-      } else if (code === 'auth/unauthorized-domain') {
-        setErrorMsg(
-          `Google Sign-In is not yet authorized for "${host}". Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, or continue as a guest below.`
-        );
-      } else if (code === 'auth/operation-not-allowed') {
-        setErrorMsg(
-          'Google Sign-In provider is currently disabled in Firebase Console → Authentication → Sign-in method.'
-        );
-      } else if (code === 'auth/network-request-failed') {
-        setErrorMsg(
-          'Network error while contacting Google Sign-In. Please check your internet connection and retry.'
-        );
-      } else if (code === 'auth/account-exists-with-different-credential') {
-        setErrorMsg(
-          'An account already exists with this email under a different sign-in provider.'
-        );
+        setErrorMsg('Your browser blocked the sign-in popup. Please allow popups for this site and try again.');
       } else {
-        setErrorMsg(
-          code
-            ? `Unable to complete Google Sign-In (${code}). Please retry or continue as a guest.`
-            : 'Unable to complete Google Sign-In right now. You can retry or continue as a guest.'
-        );
+        setErrorMsg('Unable to complete Google Sign-In right now. You can retry or continue as a guest.');
       }
     } finally {
       setIsLoading(false);
@@ -101,7 +76,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
             </h1>
 
             <p className="text-base text-slate-600 leading-relaxed">
-              Sign in with any Gmail or Google Workspace account to save your personal health profile, sync your daily sugar and sodium tracker, and inspect packaged food claims anywhere.
+              Sign in with Google to save your personal health profile, sync your daily sugar and sodium tracker, and inspect packaged food claims anywhere.
             </p>
           </div>
 
@@ -133,9 +108,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
         {/* Right: Google Sign-In Card */}
         <section className="lg:col-span-5 rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-center gap-6 shadow-xs">
           <div className="space-y-2 text-center lg:text-left">
-            <h2 className="text-2xl font-extrabold text-slate-900">Sign in to SmartPack</h2>
+            <h2 className="text-2xl font-extrabold text-slate-900">Welcome back</h2>
             <p className="text-sm text-slate-600">
-              Use any Google / Gmail account to sign in and sync your scans.
+              Sign in securely with your Google account to get started.
             </p>
           </div>
 
@@ -178,7 +153,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onContinueGuest }) => {
           <div className="pt-2 border-t border-slate-100 space-y-2 text-xs text-slate-500">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-              <span>Open to any Gmail or Google Workspace email</span>
+              <span>One-tap sign in powered by Google & Firebase Auth</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />

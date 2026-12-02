@@ -6,12 +6,12 @@ const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
 function resolveGeminiKeyEntry() {
   const candidates = [
-    ['GEMINI_API_KEY', process.env.GEMINI_API_KEY],
     ['SPARKLE', process.env.SPARKLE],
     ['sparkle', process.env.sparkle],
     ['SPARKLE_API_KEY', process.env.SPARKLE_API_KEY],
     ['sparkle_api_key', process.env.sparkle_api_key],
     ['Sparkle', process.env.Sparkle],
+    ['GEMINI_API_KEY', process.env.GEMINI_API_KEY],
   ];
   for (const [source, raw] of candidates) {
     const trimmed = raw?.trim();
